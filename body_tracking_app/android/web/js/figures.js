@@ -14,6 +14,12 @@ export const FIGURES = {
     <circle cx="172" cy="70" r="7" fill="currentColor" stroke="none"/>
     <polyline points="36,121 152,82 152,122"/>
   </svg>`,
+  // 3.5: тохой дээрээ тулсан планк (бие шулуун, шуу шалан дээр)
+  plank: `<svg class="figure" viewBox="0 0 220 150" ${stroke} stroke-width="5" aria-hidden="true">
+    <line x1="24" y1="126" x2="196" y2="126" stroke-width="1.5" opacity=".45"/>
+    <circle cx="170" cy="86" r="7" fill="currentColor" stroke="none"/>
+    <polyline points="36,121 150,94 150,121 184,121"/>
+  </svg>`,
 };
 
 const icon = (body, width = 2) =>
@@ -29,6 +35,8 @@ export const ICONS = {
   help: icon('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.9"/>' +
              '<circle cx="12" cy="17" r=".6" fill="currentColor"/>'),
   back: icon('<polyline points="14,6 8,12 14,18"/>', 2.4),
+  chevron: icon('<polyline points="9,6 15,12 9,18"/>', 2.4),
+  flag: icon('<line x1="6" y1="21" x2="6" y2="4"/><path d="M6 4h11l-2.5 4L17 12H6" fill="currentColor"/>'),
   next: icon('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="13,6 19,12 13,18"/>', 2.4),
   close: icon('<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>', 2.4),
   flip: icon('<path d="M4 9a8 8 0 0 1 14-3l2 2"/><polyline points="20,3 20,8 15,8"/>' +

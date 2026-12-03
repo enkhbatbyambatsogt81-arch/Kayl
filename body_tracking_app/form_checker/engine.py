@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import queue
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
 
 from .audio import SoundPlayer
 from .camera import camera_help, open_camera
-from .config import WorkoutConfig
+from .config import HOLD_EXERCISES, WorkoutConfig
 from .demo import DEMO_LIFT, DEMO_SCRIPTS, demo_frames
 from .exercises import create_analyzer
 from .pose import Pose
@@ -27,7 +27,7 @@ from .session import LOG_DIR, PerfMeter, save_csv
 from .ui import Renderer
 from .workout import ACTIVE, COUNTDOWN, REST, SETUP, Workout, WorkoutView
 
-EXERCISES = ("squat", "pushup")
+EXERCISES = ("squat", "pushup", "plank")
 
 
 @dataclass
@@ -75,8 +75,9 @@ class DemoSource:
 class WorkoutEngine:
     def __init__(self, exercise="squat", source="0", model="lite", workout_cfg: WorkoutConfig | None = None,
                  lang="mn", mirror=None, sound=True, width=1280, height=720, hud=True, show_help=True,
-                 realtime=False, estimator=None, log_dir=None, level="normal", auto_detect=False):
+                 realtime=False, estimator=None, log_dir=None, level="normal", auto_detect=False, hold_seconds=30):
         self.exercise = exercise
+        self.hold_seconds = hold_seconds  # 3.5: планкийн нэг сетэд барих секунд (давталтын тооны оронд)
         self.level = level              # шалгуурын түвшин: easy / normal / strict
         self.auto_detect = auto_detect  # дасгалыг биеийн байрлалаар автоматаар таних (2.0)
         self.recognizer = ExerciseRecognizer()
@@ -119,7 +120,10 @@ class WorkoutEngine:
         return WorkoutConfig(target_reps=10 if reps is None else reps, sets=sets, rest_seconds=rest)
 
     def _new_workout(self, name):
-        return Workout(create_analyzer(name, self.level), self.cfg)
+        cfg = self.cfg
+        if name in HOLD_EXERCISES and cfg.target_reps > 0:
+            cfg = replace(cfg, target_reps=max(1, int(self.hold_seconds)))   # зорилго нь секунд
+        return Workout(create_analyzer(name, self.level), cfg)
 
     @property
     def workout(self) -> Workout:
@@ -225,6 +229,8 @@ class WorkoutEngine:
         return w.phase in (COUNTDOWN, ACTIVE) and not w.sets[-1] and not w.analyzer.counter.in_rep
 
     def _auto_detect(self, pose, t):
+        if self.exercise in HOLD_EXERCISES:
+            return None   # таних загвар суулт/суниалтыг л мэднэ: планкийг суниалт гэж андуурна
         guess = self.recognizer.update(pose, t)
         if guess is None:
             return None

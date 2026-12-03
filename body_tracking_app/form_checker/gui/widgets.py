@@ -27,17 +27,19 @@ class StatTile(Card):
     def __init__(self, master, label, value="–", sub=""):
         super().__init__(master)
         self.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(self, text=label, font=font(13), text_color=TEXT2, anchor="w").grid(
-            row=0, column=0, sticky="ew", padx=16, pady=(12, 0))
+        self.label = ctk.CTkLabel(self, text=label, font=font(13), text_color=TEXT2, anchor="w")
+        self.label.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 0))
         self.value = ctk.CTkLabel(self, text=value, font=font(30, "bold"), text_color=TEXT, anchor="w")
         self.value.grid(row=1, column=0, sticky="ew", padx=16)
         self.sub = ctk.CTkLabel(self, text=sub, font=font(12), text_color=MUTED, anchor="w")
         self.sub.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 12))
 
-    def set(self, value, sub=None):
+    def set(self, value, sub=None, label=None):
         self.value.configure(text=value)
         if sub is not None:
             self.sub.configure(text=sub)
+        if label is not None:
+            self.label.configure(text=label)
 
 
 class ThemedCanvas(tk.Canvas):
@@ -111,14 +113,20 @@ class RepDots(ThemedCanvas):
             self.reps, self.target = list(reps), target
             self.redraw()
 
+    BAR_FROM = 21   # 3.5: үүнээс олон бол (планкийн секунд) цэгийн оронд тасархай зурвас
+
     def draw(self, w, h):
         n = max(self.target, len(self.reps))
-        reps = self.reps if self.target > 0 else self.reps[-14:]
+        bar = n >= self.BAR_FROM
+        reps = self.reps if self.target > 0 or bar else self.reps[-14:]
         if self.target <= 0:
             n = len(reps)
         if n == 0:
             return
         s = self.s
+        if bar:
+            self._draw_bar(w, h, reps, n)
+            return
         step = min(26 * s, (w - 4 * s) / n)
         r = max(4 * s, min(9 * s, step / 2 - 2 * s))
         for i in range(n):
@@ -128,6 +136,23 @@ class RepDots(ThemedCanvas):
                 self.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline="")
             else:
                 self.create_oval(cx - r, cy - r, cx + r, cy + r, outline=pick(MUTED), width=1.5 * s)
+
+    def _draw_bar(self, w, h, reps, n):
+        """Секунд бүр нэг нүд: ногоон = зөв, улаан = алдаатай, саарал = үлдсэн. Ижил өнгөтэй хөршүүдийг нэгтгэж
+        зурна (60+ нүдтэй үед ч гөлгөр)."""
+        s = self.s
+        x0, x1, bh = 4 * s, w - 4 * s, 12 * s
+        y0 = h / 2 - bh / 2
+        self.create_rectangle(x0, y0, x1, y0 + bh, fill=pick(BORDER), outline="")
+        cell = (x1 - x0) / n
+        i = 0
+        while i < len(reps):
+            j = i
+            while j + 1 < len(reps) and reps[j + 1].correct == reps[i].correct:
+                j += 1
+            self.create_rectangle(x0 + i * cell, y0, x0 + (j + 1) * cell, y0 + bh,
+                                  fill=GOOD if reps[i].correct else BAD, outline="")
+            i = j + 1
 
 
 class _Tooltip:
@@ -190,9 +215,12 @@ class AngleTrace(ThemedCanvas):
         self._last_rep_t = -1e9
         self._box = (0, 0, 1, 1)
 
-    def reset(self, depth):
+    def reset(self, depth, above=False):
+        """above=True (планк, 3.5): зорилт нь босгоос ДЭЭШ (биеийн шугам ≥ 165°), тэнхлэг 110°-аас эхэлнэ."""
         self.points.clear()
         self.marks.clear()
+        self.above = above
+        self.Y0 = 110.0 if above else AngleTrace.Y0
         self.depth, self.now = float(depth), 0.0
         self._last_rep_t = -1e9
         self.redraw()
@@ -229,8 +257,11 @@ class AngleTrace(ThemedCanvas):
         self._box = (42 * s, 26 * s, w - 12 * s, h - 22 * s)  # дээд хэсэгт тайлбар (legend), шугамтай давхцахгүй
         x0, y0, x1, y1 = self._box
         _, yd = self._xy(self.now, self.depth)
-        self.create_rectangle(x0, yd, x1, y1, fill=pick(ZONE), outline="")
-        for v in ((60, 90, 120, 150, 180) if y1 - y0 > 70 * s else (60, 120, 180)):
+        above = getattr(self, "above", False)
+        self.create_rectangle(x0, y0 if above else yd, x1, yd if above else y1, fill=pick(ZONE), outline="")
+        ticks = ((120, 140, 160, 180) if above else (60, 90, 120, 150, 180)) if y1 - y0 > 70 * s else \
+            ((120, 150, 180) if above else (60, 120, 180))
+        for v in ticks:
             _, y = self._xy(self.now, v)
             self.create_line(x0, y, x1, y, fill=pick(BORDER))
             self.create_text(x0 - 6 * s, y, text=f"{v}°", anchor="e", fill=pick(MUTED), font=self.f(12))
@@ -239,8 +270,11 @@ class AngleTrace(ThemedCanvas):
             x = x1 - k / self.WINDOW * (x1 - x0)
             self.create_text(x, y1 + 11 * s, text="одоо" if k == 0 else f"−{k} с", fill=pick(MUTED),
                              font=self.f(12), anchor="e" if k == 0 else "center")
-        _legend(self, x1, 10 * s, [(GOOD, "Зөв", "dot"), (BAD, "Алдаатай", "dot"),
-                                   (pick(TEXT2), f"Зорилт ≤ {self.depth:.0f}°", "dash")])
+        if above:
+            _legend(self, x1, 10 * s, [(pick(TEXT2), f"Зорилт ≥ {self.depth:.0f}° (180° = шулуун)", "dash")])
+        else:
+            _legend(self, x1, 10 * s, [(GOOD, "Зөв", "dot"), (BAD, "Алдаатай", "dot"),
+                                       (pick(TEXT2), f"Зорилт ≤ {self.depth:.0f}°", "dash")])
         self._draw_dynamic()
 
     def _draw_dynamic(self):
@@ -336,7 +370,67 @@ class RepChart(ThemedCanvas):
                                            "dash")])
 
 
-SHORT_NAMES = {"squat": "Суулт", "pushup": "Суниалт"}
+SHORT_NAMES = {"squat": "Суулт", "pushup": "Суниалт", "plank": "Планк"}
+HOLD_NAMES = ("plank",)   # 3.5: «давталт» нь секунд
+
+
+def clock(seconds):
+    """Секундийг м:сс хэлбэрээр (планкийн хугацаа)."""
+    seconds = int(round(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+class HoldChart(ThemedCanvas):
+    """Планк (3.5): сет бүрийн барьсан хугацаа хэвтээ зурвасаар, секунд бүр ногоон (зөв) / улаан (алдаатай)."""
+
+    ROW = 46
+
+    def __init__(self, master, **kw):
+        super().__init__(master, height=60, **kw)
+        self.tip = _Tooltip(self)
+        self.sets, self.issue_name = [], (lambda k: k)
+
+    def set_data(self, sets, issue_name):
+        self.sets = [st for st in sets if st]
+        self.issue_name = issue_name
+        self.set_base_height(36 + self.ROW * max(1, len(self.sets)))
+        self.redraw()
+
+    def draw(self, w, h):
+        self.tip.targets = []
+        s = self.s
+        if not self.sets:
+            self.create_text(w / 2, h / 2, text="Барьсан хугацаа алга", fill=pick(MUTED), font=self.f(16))
+            return
+        left, right, top = 70 * s, 112 * s, 30 * s
+        longest = max(len(st) for st in self.sets)
+        unit = (w - left - right) / max(longest, 1)
+        bh = 18 * s
+        for i, st in enumerate(self.sets):
+            yc = top + (i + 0.5) * self.ROW * s
+            self.create_text(left - 12 * s, yc, text=f"Сет {i + 1}", anchor="e", fill=pick(TEXT2), font=self.f(13))
+            x = left
+            k = 0
+            while k < len(st):
+                j = k
+                while j + 1 < len(st) and st[j + 1].correct == st[k].correct:
+                    j += 1
+                x0, x1 = left + k * unit, left + (j + 1) * unit
+                self.create_rectangle(x0, yc - bh / 2, x1, yc + bh / 2, fill=GOOD if st[k].correct else BAD,
+                                      outline="")
+                k = j + 1
+            x = left + len(st) * unit
+            good = sum(r.correct for r in st)
+            self.create_text(x + 10 * s, yc, text=f"{clock(len(st))}  ·  зөв {clock(good)}", anchor="w",
+                             fill=pick(TEXT), font=self.f(13, "bold"))
+            issues = {}
+            for r in st:
+                for key in r.issues:
+                    issues[key] = issues.get(key, 0) + 1
+            lines = [f"Сет {i + 1}: {clock(len(st))} барьсан", f"Зөв хэлбэртэй: {clock(good)}"]
+            lines += [f"{self.issue_name(key)}: {n} с" for key, n in sorted(issues.items(), key=lambda kv: -kv[1])]
+            self.tip.targets.append((left, yc - self.ROW * s / 2, x, yc + self.ROW * s / 2, lines))
+        _legend(self, w - 12 * s, 12 * s, [(GOOD, "Зөв хэлбэртэй секунд", "box"), (BAD, "Алдаатай секунд", "box")])
 
 
 class HistoryChart(ThemedCanvas):
@@ -380,20 +474,31 @@ class HistoryChart(ThemedCanvas):
                              fill=pick(TEXT2), font=self.f(12))
             self.create_text(cx, h - bottom + 24 * s, text=r.when.strftime("%m/%d %H:%M"), fill=pick(MUTED),
                              font=self.f(11))
+            detail = (f"Барьсан: {clock(r.reps)}, зөв хэлбэртэй: {clock(r.correct)} ({r.accuracy * 100:.0f}%)"
+                      if r.exercise in HOLD_NAMES else
+                      f"Давталт: {r.reps}, зөв: {r.correct} ({r.accuracy * 100:.0f}%)")
             self.tip.targets.append((cx - slot / 2, top, cx + slot / 2, yb, [
-                r.when.strftime("%Y-%m-%d %H:%M"), self.ex_name(r.exercise),
-                f"Давталт: {r.reps}, зөв: {r.correct} ({r.accuracy * 100:.0f}%)"]))
-        _legend(self, w - right, 12 * s, [(GOOD, "Зөв давталт", "box"), (BAD, "Алдаатай давталт", "box")])
+                r.when.strftime("%Y-%m-%d %H:%M"), self.ex_name(r.exercise), detail]))
+        holds = {r.exercise in HOLD_NAMES for r in self.records}
+        if holds == {True}:
+            labels = ("Зөв хэлбэртэй (сек)", "Алдаатай (сек)")
+        elif holds == {False}:
+            labels = ("Зөв давталт", "Алдаатай давталт")
+        else:   # холимог: давталт ба планкийн секунд нэг тэнхлэгт
+            labels = ("Зөв", "Алдаатай (планк: секунд)")
+        _legend(self, w - right, 12 * s, [(GOOD, labels[0], "box"), (BAD, labels[1], "box")])
 
 
 def stick_figure(exercise, size=(200, 120), color=(42, 120, 214), bg=None, start=False):
     """Дасгалын энгийн араг ясны дүрс (синтетик загвараас). start=True бол эхлэх байрлал."""
-    from tools.synthetic import project, pushup_skeleton, squat_skeleton
+    from tools.synthetic import plank_skeleton, project, pushup_skeleton, squat_skeleton
 
     from ..pose import SKELETON
 
     if exercise == "squat":
         P = squat_skeleton(175, [], 0.0) if start else squat_skeleton(92, [], 0.95)
+    elif exercise == "plank":
+        P = plank_skeleton()
     else:
         P = pushup_skeleton(172, [], 0.0) if start else pushup_skeleton(95, [], 0.9)
     pose = project(P, "side", noise_px=0, rng=np.random.default_rng(0))
@@ -447,3 +552,98 @@ def camera_figure(exercise, size=(300, 160), color=(42, 120, 214)):
     fig = stick_figure(exercise, (fw, fh), color=color, start=True)
     img.alpha_composite(fig, (size[0] - fw - 2, size[1] - fh - 3))  # шал нь камерын шалтай нэг түвшинд
     return img
+
+
+# ---- 3.5: дүрстэй жижиг товч ба тайлбар ---------------------------------------------------------------------------
+def _draw_icon(kind, size, rgb):
+    """Шугаман дүрс (24 нэгжийн сүлжээнд, 4 дахин том зураад жижигрүүлнэ)."""
+    k = size * 4 / 24
+    img = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    col = tuple(rgb) + (255,)
+    w = max(2, round(2.1 * k))
+
+    def P(*pts):
+        return [(x * k, y * k) for x, y in pts]
+
+    if kind in ("sound", "mute"):
+        d.polygon(P((3.5, 9), (7.5, 9), (12.5, 5), (12.5, 19), (7.5, 15), (3.5, 15)), fill=col)
+        if kind == "sound":
+            for r in (4.8, 8.6):
+                d.arc([(12 - r) * k, (12 - r) * k, (12 + r) * k, (12 + r) * k], -48, 48, fill=col, width=w)
+        else:
+            d.line(P((16, 9), (21, 15)), fill=col, width=w)
+            d.line(P((21, 9), (16, 15)), fill=col, width=w)
+    elif kind == "mirror":   # толин дүрс: тасархай тэнхлэгийн хоёр талд эсрэг гурвалжин
+        d.polygon(P((10, 6), (10, 18), (3, 18)), outline=col, width=w)
+        d.polygon(P((14, 6), (14, 18), (21, 18)), fill=col)
+        for y in (2.5, 7.5, 12.5, 17.5):
+            d.line(P((12, y), (12, y + 2.5)), fill=col, width=max(1, w - 1))
+    elif kind in ("expand", "collapse"):
+        a, b = (3.5, 9) if kind == "expand" else (9, 3.5)   # булангийн хаалт гадагш / дотогш
+        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            cx, cy = (12 - sx * 8.5, 12 - sy * 8.5) if kind == "expand" else (12 - sx * 3, 12 - sy * 3)
+            ox, oy = (sx * (b - a), sy * (b - a)) if kind == "expand" else (-sx * (a - b), -sy * (a - b))
+            d.line(P((cx, cy), (cx + ox, cy)), fill=col, width=w)
+            d.line(P((cx, cy), (cx, cy + oy)), fill=col, width=w)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def line_icon(widget, kind, size=20, muted=False):
+    """Товчны дүрс (цайвар / харанхуй горимд өөр өнгө). muted=True: идэвхгүй товчинд бүдэг өнгө.
+
+    Цонх бүрт нэг л удаа зурж, дахин ашиглана (ижил объект буцаадаг тул «өөрчлөгдсөн үед л шинэчлэх» шалгалт
+    ажиллана). Модулийн түвшинд хадгалж болохгүй: CTkImage анх зурсан Tk цонхныхоо зургийг санадаг тул шинэ цонхонд
+    (дахин нээх, тест бүр) «image does not exist» алдаа гарна."""
+    top = widget.winfo_toplevel()
+    cache = getattr(top, "_line_icons", None)
+    if cache is None:
+        cache = top._line_icons = {}
+    key = (kind, size, muted)
+    if key not in cache:
+        light, dark = ((165, 165, 165), (110, 110, 110)) if muted else ((17, 17, 17), (242, 242, 242))
+        cache[key] = ctk.CTkImage(light_image=_draw_icon(kind, size, light), dark_image=_draw_icon(kind, size, dark),
+                                  size=(size, size))
+    return cache[key]
+
+
+class HoverTip:
+    """Хулгана товч дээр 0.4 секунд байхад жижиг тайлбар (жишээ нь «Дуу (S)») харуулна. text: мөр эсвэл функц."""
+
+    def __init__(self, widget, text):
+        self.widget, self.text = widget, text
+        self._job = None
+        self._label = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._cancel()
+        self._job = self.widget.after(400, self._show)
+
+    def _cancel(self):
+        if self._job is not None:
+            self.widget.after_cancel(self._job)
+            self._job = None
+
+    def _show(self):
+        self._job = None
+        top = self.widget.winfo_toplevel()
+        text = self.text() if callable(self.text) else self.text
+        if self._label is None:
+            self._label = tk.Label(top, bd=0, padx=8, pady=4)
+        s = ctk.ScalingTracker.get_widget_scaling(self.widget)
+        self._label.configure(text=text, bg=pick(TEXT), fg=pick(CARD), font=canvas_font(12.5 * s))
+        self._label.update_idletasks()
+        lw, lh = self._label.winfo_reqwidth(), self._label.winfo_reqheight()
+        x = self.widget.winfo_rootx() - top.winfo_rootx() + self.widget.winfo_width() / 2 - lw / 2
+        y = self.widget.winfo_rooty() - top.winfo_rooty() - lh - 6
+        x = max(4, min(x, top.winfo_width() - lw - 4))
+        self._label.place(x=x, y=max(4, y))
+        self._label.lift()
+
+    def _hide(self, _e=None):
+        self._cancel()
+        if self._label is not None:
+            self._label.place_forget()

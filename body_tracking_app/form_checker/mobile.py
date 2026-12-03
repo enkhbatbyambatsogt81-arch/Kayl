@@ -16,7 +16,7 @@ import math
 import numpy as np
 
 from . import __version__
-from .config import LEVELS, WorkoutConfig
+from .config import HOLD_EXERCISES, LEVELS, WorkoutConfig
 from .demo import DEMO_FLOOR, DEMO_LIFT, demo_frames
 from .exercises import create_analyzer
 from .messages import EXERCISE_NAMES, MESSAGES, TIPS, WARNING_TITLES
@@ -25,9 +25,9 @@ from .pose import SIDES, SKELETON, Pose
 from .recognition import ExerciseRecognizer
 from .workout import ACTIVE, COUNTDOWN, REST, SETUP, Workout
 
-EXERCISES = ("squat", "pushup")
+EXERCISES = ("squat", "pushup", "plank")
 DEMO_FPS = 30.0
-MAIN_JOINT = {"squat": "knee", "pushup": "elbow"}   # гол өнцгийг аль үен дээр бичих вэ
+MAIN_JOINT = {"squat": "knee", "pushup": "elbow", "plank": "hip"}   # гол өнцгийг аль үен дээр бичих вэ
 
 
 def _num(value, digits=1):
@@ -50,7 +50,7 @@ class MobileSession:
     """Нэг дасгалын сешн. Кадр бүрт frame() (камер) эсвэл demo_frame() (демо) дуудна."""
 
     def __init__(self, exercise="squat", level="normal", reps=10, sets=3, rest=60.0, free_mode=False,
-                 auto_detect=False, demo=False, lang="mn"):
+                 auto_detect=False, demo=False, lang="mn", hold=30):
         self.exercise = exercise if exercise in EXERCISES else "squat"
         self.level = level if level in LEVELS else "normal"
         self.lang = lang
@@ -58,7 +58,11 @@ class MobileSession:
         self.demo = bool(demo)
         self.cfg = WorkoutConfig(target_reps=0 if free_mode else max(0, int(reps)), sets=max(1, int(sets)),
                                  rest_seconds=float(rest))
-        self.workouts = {name: Workout(create_analyzer(name, self.level), self.cfg) for name in EXERCISES}
+        # 3.5: планкийн зорилго нь нэг сетэд барих секунд (давталтын тооны оронд)
+        hold_cfg = self.cfg if free_mode else WorkoutConfig(target_reps=max(1, int(hold)), sets=self.cfg.sets,
+                                                            rest_seconds=self.cfg.rest_seconds)
+        self.workouts = {name: Workout(create_analyzer(name, self.level),
+                                       hold_cfg if name in HOLD_EXERCISES else self.cfg) for name in EXERCISES}
         self.recognizer = ExerciseRecognizer()
         self._dismissed = None  # хэрэглэгч гараар өөр дасгал сонгосон үеийн танигдсан байрлал
         self._notice, self._notice_until = None, -1.0
@@ -106,6 +110,8 @@ class MobileSession:
         return w.phase in (COUNTDOWN, ACTIVE) and not w.sets[-1] and not w.analyzer.counter.in_rep
 
     def _auto_detect(self, pose, t):
+        if self.exercise in HOLD_EXERCISES:
+            return None   # таних загвар суулт/суниалтыг л мэднэ: планкийг суниалт гэж андуурна
         guess = self.recognizer.update(pose, t)
         if guess is None:
             return None
@@ -157,6 +163,7 @@ class MobileSession:
         joint = SIDES[fb.side][MAIN_JOINT[self.exercise]] if fb.side else None
         return {
             "exercise": self.exercise,
+            "hold": workout.analyzer.hold,   # 3.5: True = set_reps бүр нь барьсан 1 секунд
             "phase": wv.phase,
             "message": text(wv.message, self.lang),
             "message_key": wv.message,
@@ -201,6 +208,7 @@ class MobileSession:
             reps = w.reps
             out.append({
                 "exercise": name,
+                "hold": bool(s["hold"]),
                 "name": text(name, self.lang, EXERCISE_NAMES),
                 "level": self.level,
                 "reps": s["reps"],

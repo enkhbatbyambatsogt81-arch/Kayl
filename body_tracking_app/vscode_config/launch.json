@@ -34,6 +34,20 @@
             "console": "integratedTerminal"
         },
         {
+            "name": "Планк (вэбкамер, 30 секунд)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": [
+                "--exercise",
+                "plank",
+                "--hold",
+                "30"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        },
+        {
             "name": "Чөлөөт горим (зорилгогүй, squat)",
             "type": "debugpy",
             "request": "launch",
@@ -154,7 +168,8 @@
             "description": "Дасгал",
             "options": [
                 "squat",
-                "pushup"
+                "pushup",
+                "plank"
             ],
             "default": "squat"
         }

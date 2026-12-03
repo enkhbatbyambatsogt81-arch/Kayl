@@ -14,14 +14,23 @@ DEMO_SCRIPTS = {
                (80, ["pushup_pike"]), (82, []), (80, [])],
 }
 
+# Планк (3.5): (секунд, алдаа). Эхний 5 секунд = бэлтгэл ба 3-2-1 тоолол. Төгсгөл нь эхлэлтэйгээ ижил
+# (шулуун) тул дахин давтахад тасралтгүй харагдана.
+DEMO_PLANK = [(14, None), (4, "plank_sag"), (7, None), (4, "plank_pike"), (11, None)]
+
 DEMO_LIFT = 0.12   # кадрын өндрийн хувь
 DEMO_FLOOR = 0.92  # синтетик газар кадрын өндрийн хэдэн хувьд байдаг (tools/synthetic.project)
 
 
 def demo_frames(exercise, seed=0, rounds=4):
     """[(t, Pose)] жагсаалт: 30 кадр/сек, эхэндээ 5 секунд зогсоно (бэлтгэл, 3-2-1 тоолол)."""
-    from tools.synthetic import RepSpec, make_sequence  # зөвхөн демод хэрэгтэй
+    from tools.synthetic import RepSpec, make_plank_sequence, make_sequence  # зөвхөн демод хэрэгтэй
 
+    if exercise == "plank":
+        frames, _ = make_plank_sequence(DEMO_PLANK, noise_px=1.5, outlier_rate=0.0, dropout_rate=0.0, seed=seed)
+        for _, pose in frames:
+            pose.img[:, 1] -= DEMO_LIFT * pose.height
+        return frames
     reps = []
     for _ in range(rounds):
         for item in DEMO_SCRIPTS[exercise]:

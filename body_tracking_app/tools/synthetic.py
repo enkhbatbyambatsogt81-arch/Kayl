@@ -159,6 +159,73 @@ def pushup_skeleton(elbow_angle, issues, depth_frac):
 
 
 # ---------------------------------------------------------------------------
+# Планк (3.5): тохой дээрээ тулсан планк
+# ---------------------------------------------------------------------------
+# Хонгоны шилжилт (м), биеийн шугамд перпендикуляр: унжилт ~163°, өргөлт ~156° (босго 165°). Унжсан ч хонго
+# шалнаас ~13 см өндөрт үлдэнэ (хэвтэх биш: хонгоны өндөр ~0.24 > 0.18).
+PLANK_ISSUES = {"plank_sag": -0.10, "plank_pike": 0.14}
+
+
+def plank_skeleton(hip_offset=0.0, knee_drop=0.0):
+    """hip_offset: хонго шулуун шугамаас дээш (+, бөгс өргөгдсөн) / доош (−, бэлхүүс унжсан) хэдэн метр.
+    knee_drop: өвдөг шалруу хэдэн метр унжсан (өвдөг нугалсан)."""
+    ankle = np.array([0.0, 0.10])
+    elbow = np.array([0.0, 0.03])
+    sh_y = elbow[1] + UPPER_ARM
+    body = THIGH + SHANK + TORSO
+    sh_x = math.sqrt(body ** 2 - (sh_y - ankle[1]) ** 2)
+    shoulder = np.array([sh_x, sh_y])
+    elbow[0] = sh_x                                   # тохой яг мөрний доор
+    wrist = elbow + np.array([FOREARM, 0.0])          # шуу шалан дээр урагшаа
+    line = shoulder - ankle
+    normal = np.array([-line[1], line[0]]) / np.linalg.norm(line)   # "дээш" чиглэсэн
+    hip = ankle + (THIGH + SHANK) / body * line + hip_offset * normal
+    knee = (ankle + hip) / 2 - knee_drop * normal
+    heel = ankle + np.array([-0.03, 0.05])
+    toe = ankle + np.array([0.04, -0.09])
+
+    P = np.zeros((33, 3))
+    for s, lat in (("l", 1), ("r", -1)):
+        idx = dict(l=(11, 13, 15, 23, 25, 27, 29, 31), r=(12, 14, 16, 24, 26, 28, 30, 32))[s]
+        pts = [(shoulder, SHOULDER_HALF * lat), (elbow, (SHOULDER_HALF - 0.02) * lat),
+               (wrist, (SHOULDER_HALF - 0.06) * lat), (hip, HIP_HALF * lat), (knee, 0.12 * lat),
+               (ankle, 0.10 * lat), (heel, 0.10 * lat), (toe, 0.10 * lat)]
+        for i, (fu, l) in zip(idx, pts):
+            P[i] = [fu[0], fu[1], l]
+    nose = shoulder + np.array([0.21, 0.02])
+    for i in range(11):
+        P[i] = [nose[0], nose[1], 0.02 * ((i % 2) * 2 - 1)]
+    return P
+
+
+def make_plank_sequence(segments, view="side", fps=30, noise_px=3.0, outlier_rate=0.03, dropout_rate=0.01,
+                        facing=1, seed=0, ramp=0.5):
+    """segments: [(секунд, алдаа эсвэл None)]. Алдааны хооронд хонго ramp секундэд жигд шилжинэ.
+
+    Буцаах: [(t, Pose|None)], кадр бүрийн алдаа (жинхэнэ шошго, шилжилтийн үеийг None)."""
+    rng = np.random.default_rng(seed)
+    frames, labels = [], []
+    k, prev = 0, (0.0, 0.0)
+    for seconds, issue in segments:
+        target = (PLANK_ISSUES.get(issue, 0.0), 0.2 if issue == "plank_knees" else 0.0)
+        n = int(round(seconds * fps))
+        for i in range(n):
+            w = min(1.0, i / max(1.0, ramp * fps))
+            w = 0.5 - 0.5 * math.cos(math.pi * w)
+            off, drop = (prev[0] + (target[0] - prev[0]) * w, prev[1] + (target[1] - prev[1]) * w)
+            labels.append(issue if w >= 1.0 else None)
+            if rng.random() < dropout_rate:
+                frames.append((k / fps, None))
+            else:
+                npx = noise_px * (5 if rng.random() < outlier_rate else 1)
+                frames.append((k / fps, project(plank_skeleton(off, drop), view, facing=facing, noise_px=npx,
+                                                rng=rng)))
+            k += 1
+        prev = target
+    return frames, labels
+
+
+# ---------------------------------------------------------------------------
 # Камер
 # ---------------------------------------------------------------------------
 def project(P, view, width=1280, height=720, facing=1, noise_px=3.0, noise_world=None, rng=None):

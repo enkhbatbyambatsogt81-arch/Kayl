@@ -16,18 +16,21 @@ from .widgets import Card, stick_figure
 
 APP_NAME = "Ухаалаг дасгалжуулагч"
 
-# Бэлтгэлийн түвшин: нэр, хэнд, (давталт, сет, амралт), техникийн шалгуур (config.LEVEL_OVERRIDES)
+# Бэлтгэлийн түвшин: нэр, хэнд, (давталт, сет, амралт), техникийн шалгуур (config.LEVEL_OVERRIDES).
+# hold (3.5): планкийн нэг сетэд барих секунд
 LEVELS = {
     "easy": dict(name="Анхан шат", who="Дасгалаа дөнгөж эхэлж буй эсвэл бэртлээс сэргэж буй үед.",
-                 goal=(8, 2, 60), rule="Уян", angles="Өвдөг 110°, тохой 100° хүртэл нугарахад тооцогдоно"),
+                 goal=(8, 2, 60), hold=20, rule="Уян", angles="Өвдөг 110°, тохой 100° хүртэл нугарахад тооцогдоно"),
     "normal": dict(name="Дунд шат", who="Тогтмол дасгал хийдэг хүмүүст.",
-                   goal=(10, 3, 60), rule="Стандарт", angles="Өвдөг 100°, тохой 90° хүртэл нугарна"),
+                   goal=(10, 3, 60), hold=30, rule="Стандарт", angles="Өвдөг 100°, тохой 90° хүртэл нугарна"),
     "strict": dict(name="Ахисан шат", who="Техникээ төгөлдөржүүлэхийг зорьж буй тамирчдад.",
-                   goal=(15, 4, 90), rule="Нарийн", angles="Өвдөг 90°, тохой 80°, нуруу босоо, тайван хэмнэл"),
+                   goal=(15, 4, 90), hold=45, rule="Нарийн",
+                   angles="Өвдөг 90°, тохой 80°, нуруу босоо, тайван хэмнэл"),
 }
 EXERCISES = {
     "squat": ("Суулт", "Squat · гүн, нурууны байрлал, өвдөг"),
     "pushup": ("Гар дээр суниалт", "Push-up · тохойн өнцөг, биеийн шулуун байдал"),
+    "plank": ("Планк", "Plank · барих хугацаа, биеийн шулуун байдал"),
 }
 STEPS = ("welcome", "level", "exercise")
 
@@ -35,7 +38,8 @@ STEPS = ("welcome", "level", "exercise")
 def apply_level(settings, level):
     """Түвшнийг тохиргоонд бичнэ: шалгуур + давталт, сет, амралт. Дасгалыг хэрэглэгч өөрөө сонгоно."""
     reps, sets, rest = LEVELS[level]["goal"]
-    settings.update(level=level, reps=reps, sets=sets, rest=rest, free_mode=False, auto_detect=False)
+    settings.update(level=level, reps=reps, hold=LEVELS[level]["hold"], sets=sets, rest=rest, free_mode=False,
+                    auto_detect=False)
 
 
 def _hover(widget, fn):
@@ -190,15 +194,15 @@ class StartFlow(ctk.CTkFrame):
                          wraplength=260).grid(row=2, column=0, sticky="w", padx=24, pady=(6, 14))
             ctk.CTkFrame(card, height=1, fg_color=BORDER).grid(row=3, column=0, sticky="ew", padx=24)
             reps, sets, rest = lv["goal"]
-            facts = (("Сет × давталт", f"{sets} × {reps}"), ("Амралт", f"{rest} сек"),
-                     ("Техникийн шалгуур", lv["rule"]))
+            facts = (("Сет × давталт", f"{sets} × {reps}"), ("Планк", f"{sets} × {lv['hold']} сек"),
+                     ("Амралт", f"{rest} сек"), ("Техникийн шалгуур", lv["rule"]))
             for i, (k, v) in enumerate(facts):
                 r = ctk.CTkFrame(card, fg_color="transparent")
                 r.grid(row=4 + i, column=0, sticky="ew", padx=24, pady=(12 if i == 0 else 4, 0))
                 ctk.CTkLabel(r, text=k, font=font(14), text_color=TEXT2).pack(side="left")
                 ctk.CTkLabel(r, text=v, font=font(14, "bold"), text_color=TEXT).pack(side="right")
             ctk.CTkLabel(card, text=lv["angles"], font=font(12), text_color=MUTED, anchor="w", justify="left",
-                         wraplength=260).grid(row=7, column=0, sticky="w", padx=24, pady=(10, 22))
+                         wraplength=260).grid(row=4 + len(facts), column=0, sticky="w", padx=24, pady=(10, 22))
             card.finish()
             self.level_cards[key] = card
         return f
@@ -207,8 +211,8 @@ class StartFlow(ctk.CTkFrame):
         f = ctk.CTkFrame(self.body, fg_color="transparent")
         self._title(f, "Дасгалаа сонгоно уу", "Дасгалын явцад ч өөрчлөх боломжтой.")
         row = ctk.CTkFrame(f, fg_color="transparent")
-        row.pack(fill="x", padx=60)
-        row.grid_columnconfigure((0, 1), weight=1, uniform="ex")
+        row.pack(fill="x", padx=24)
+        row.grid_columnconfigure(tuple(range(len(EXERCISES))), weight=1, uniform="ex")
         self.ex_cards = {}
         for col, (key, (title, sub)) in enumerate(EXERCISES.items()):
             card = ChoiceCard(row, lambda k=key: self.pick_exercise(k))
@@ -323,5 +327,5 @@ class StartFlow(ctk.CTkFrame):
             self.back()
         elif self.step == "level" and k in ("1", "2", "3"):
             self.pick_level(list(LEVELS)[int(k) - 1])
-        elif self.step == "exercise" and k in ("1", "2"):
+        elif self.step == "exercise" and k in ("1", "2", "3"):
             self.pick_exercise(list(EXERCISES)[int(k) - 1])

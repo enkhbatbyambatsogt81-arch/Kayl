@@ -34,8 +34,8 @@ PY_FILES = [
     "form_checker/__init__.py", "form_checker/config.py", "form_checker/demo.py", "form_checker/geometry.py",
     "form_checker/messages.py", "form_checker/mobile.py", "form_checker/paths.py", "form_checker/pose.py",
     "form_checker/recognition.py", "form_checker/workout.py",
-    "form_checker/exercises/__init__.py", "form_checker/exercises/base.py", "form_checker/exercises/pushup.py",
-    "form_checker/exercises/squat.py",
+    "form_checker/exercises/__init__.py", "form_checker/exercises/base.py", "form_checker/exercises/plank.py",
+    "form_checker/exercises/pushup.py", "form_checker/exercises/squat.py",
     "tools/__init__.py", "tools/synthetic.py",
 ]
 PYODIDE_FILES = ["pyodide.mjs", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]

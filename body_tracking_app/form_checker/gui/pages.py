@@ -13,7 +13,7 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from ..camera import camera_help, find_cameras
-from ..config import PushupConfig, SquatConfig
+from ..config import HOLD_EXERCISES, PlankConfig, PushupConfig, SquatConfig
 from ..engine import WorkoutEngine
 from ..history import compare_with_history, load_history
 from ..messages import TIPS, WARNING_TITLES, t
@@ -21,18 +21,23 @@ from .theme import (ACCENT, BAD, BORDER, CARD, FIGURE, GOOD, GOOD_SOFT, GOOD_TEX
                     PHASES, PRIMARY, SECONDARY, SEG, SELECT, TEXT, TEXT2, VIDEO_BG, WARN, WARN_TEXT, font, pick)
 from .overlays import ConfirmCard, SetupChecklist
 from .theme_toggle import ThemeToggle
-from .widgets import AngleTrace, Card, HistoryChart, RepChart, RepDots, StatTile, stick_figure
+from .widgets import (AngleTrace, Card, HistoryChart, HoldChart, HoverTip, RepChart, RepDots, StatTile, clock,
+                      line_icon, stick_figure)
 from .worker import EngineWorker
 
-EX_TITLES = {"squat": "Суулт (Squat)", "pushup": "Гар дээр суниалт (Push-up)"}
+EX_TITLES = {"squat": "Суулт (Squat)", "pushup": "Гар дээр суниалт (Push-up)", "plank": "Планк (Plank)"}
+EX_LABELS = {"squat": "Суулт", "pushup": "Суниалт", "plank": "Планк"}   # дасгалын хуудасны сонгогч
 EX_INFO = {
     "squat": ("Шалгах зүйлс: суултын гүн, нурууны байрлал, өвдөг дотогш орох, өсгий өргөгдөх",
               "Камер: хажуугаас (эсвэл урдаас), 2–3 м зайд, бүтэн бие харагдахаар"),
     "pushup": ("Шалгах зүйлс: тохойн гүн, бэлхүүс унжих, бөгс өргөх, гараа бүрэн тэнийлгэх",
                "Камер: зөвхөн хажуугаас, шалнаас 30–60 см өндөрт"),
+    "plank": ("Шалгах зүйлс: барьсан хугацаа, бэлхүүс унжих, бөгс өргөх, өвдөг тэнийсэн эсэх",
+              "Камер: зөвхөн хажуугаас, шалнаас 30–60 см өндөрт"),
 }
-JOINT = {"squat": "өвдөг", "pushup": "тохой"}
-DEPTH = {"squat": SquatConfig().depth_angle, "pushup": PushupConfig().depth_angle}
+JOINT = {"squat": "өвдөг", "pushup": "тохой", "plank": "биеийн шугам"}
+# Гүний зорилт (давталтат дасгал) эсвэл биеийн шугамын доод хязгаар (планк)
+DEPTH = {"squat": SquatConfig().depth_angle, "pushup": PushupConfig().depth_angle, "plank": PlankConfig().min_body_line}
 PHASE_HINTS = {
     "setup": "Камерын өмнө бүтэн биеэ харуулж, эхлэх байрлалдаа 1 секунд хөдөлгөөнгүй зогс. Шууд эхлэх бол Space.",
     "countdown": "Тоолол дуусмагц дасгалаа эхэл.",
@@ -44,11 +49,14 @@ KEY_HINT = "Enter = эхлэх.  Дасгалын үед: Space алгасах �
 CAMERA_NOTE = "0 нь ихэвчлэн компьютерийн өөрийн камер. Олон камертай бол «Камер хайх» дарж ажиллаж буйг нь олно."
 DEMO_NOTE = ("Камергүйгээр зохиомол хүн зөв ба алдаатай давталт хийнэ. Апп яг камертай үеийнх шиг тоолж, "
              "үнэлнэ. Хичээл дээр үзүүлэх эсвэл камер ажиллахгүй үед туршихад тохиромжтой.")
-HISTORY_FILTERS = {"Бүгд": None, "Суулт": "squat", "Суниалт": "pushup"}
+HISTORY_FILTERS = {"Бүгд": None, "Суулт": "squat", "Суниалт": "pushup", "Планк": "plank"}
 MODELS = {"lite": "Хурдан (lite)", "full": "Нарийн (full)"}
 # Бэлэн зорилго: (нэг сетийн давталт, сет, амралт секунд). Анх удаа ашиглагч гурван гулсуурыг тааруулахгүйгээр
 # нэг товчоор сонгоно. Гулсуураар өөр утга сонговол «Өөрөө» гэж харагдана.
 PRESETS = {"Анхан шат": (8, 2, 60), "Дунд шат": (10, 3, 60), "Ахисан шат": (15, 4, 90)}
+# Планк (3.5): (нэг сетэд барих секунд, сет, амралт)
+HOLD_PRESETS = {"Анхан шат": (20, 2, 60), "Дунд шат": (30, 3, 60), "Ахисан шат": (45, 3, 90)}
+HOLD_RANGE = (10, 120, 5)   # гулсуур: 10-120 секунд, 5 секундын алхамтай
 CUSTOM = "Өөрөө"
 # Шалгуурын түвшин (2.0): босго утгууд config.LEVEL_OVERRIDES-д
 LEVEL_LABELS = {"easy": "Уян", "normal": "Стандарт", "strict": "Нарийн"}
@@ -61,6 +69,19 @@ LEVEL_HINTS = {
 
 def issue_title(key):
     return WARNING_TITLES.get(key) or t(key, "mn")
+
+
+def is_hold(exercise):
+    """3.5: хугацаа барих дасгал (планк): «давталт» = барьсан секунд."""
+    return exercise in HOLD_EXERCISES
+
+
+def done_text(workouts):
+    """«12 давталт хийж, 0:45 планк барьсан» гэх мэт: хийсэн ажлыг нэгжтэй нь."""
+    reps = sum(len(w.reps) for w in workouts if not is_hold(w.name))
+    secs = sum(len(w.reps) for w in workouts if is_hold(w.name))
+    parts = ([f"{reps} давталт хийсэн"] if reps else []) + ([f"{clock(secs)} планк барьсан"] if secs else [])
+    return " ба ".join(parts)
 
 
 def score_color(score):
@@ -196,9 +217,12 @@ class HomePage(ctk.CTkFrame):
         # --- 1. Дасгал
         step_title(body, 1, "Дасгал").grid(row=1, column=0, columnspan=2, sticky="w", padx=10, pady=(4, 0))
         self.cards = {}
-        for col, name in enumerate(("squat", "pushup")):
-            card = ExerciseCard(body, name, self.select)
-            card.grid(row=2, column=col, sticky="nsew", padx=8, pady=8)
+        cards = ctk.CTkFrame(body, fg_color="transparent")
+        cards.grid(row=2, column=0, columnspan=2, sticky="ew")
+        cards.grid_columnconfigure((0, 1, 2), weight=1, uniform="ex")
+        for col, name in enumerate(("squat", "pushup", "plank")):
+            card = ExerciseCard(cards, name, self.select)
+            card.grid(row=0, column=col, sticky="nsew", padx=8, pady=8)
             self.cards[name] = card
 
         # --- 2. Зорилго
@@ -293,7 +317,7 @@ class HomePage(ctk.CTkFrame):
     def _load(self, s):
         self.select(s["exercise"])
         self.free.select() if s["free_mode"] else self.free.deselect()
-        self.reps.set(s["reps"])
+        self._sync_goal_slider()
         self.sets.set(str(s["sets"]))
         self.rest.set(s["rest"])
         self.source.set(SOURCES[s["source"]])
@@ -304,9 +328,30 @@ class HomePage(ctk.CTkFrame):
         self.level.set(LEVEL_LABELS[s["level"]])
         self._refresh_labels()
 
+    def _hold(self):
+        return is_hold(self.app.settings["exercise"])
+
+    def _presets(self):
+        return HOLD_PRESETS if self._hold() else PRESETS
+
+    def _goal(self):
+        """Нэг сетийн зорилго: давталтын тоо эсвэл планкт барих секунд."""
+        s = self.app.settings
+        return s["hold"] if self._hold() else s["reps"]
+
+    def _sync_goal_slider(self):
+        """3.5: давталтын гулсуур планкт «барих секунд» болно (муж, алхам нь өөр)."""
+        if self._hold():
+            lo, hi, step = HOLD_RANGE
+            self.reps.configure(from_=lo, to=hi, number_of_steps=(hi - lo) // step)
+        else:
+            self.reps.configure(from_=3, to=30, number_of_steps=27)
+        self.reps.set(self._goal())
+
     def _refresh_labels(self):
         s = self.app.settings
-        self.reps_lbl.configure(text=f"Нэг сетэд: {s['reps']} давталт")
+        self.reps_lbl.configure(text=f"Нэг сетэд: {s['hold']} секунд барих" if self._hold()
+                                else f"Нэг сетэд: {s['reps']} давталт")
         self.rest_lbl.configure(text=f"Сет хоорондын амралт: {s['rest']} секунд")
         video = s["source"] == "video"  # бичлэг дээр зорилго, амралтгүйгээр бүх давталтыг тоолно
         off = s["free_mode"] or video
@@ -314,8 +359,8 @@ class HomePage(ctk.CTkFrame):
             w.configure(state="disabled" if off else "normal")
         for lbl in (self.reps_lbl, self.sets_lbl, self.rest_lbl):
             lbl.configure(text_color=MUTED if off else TEXT2)
-        current = (s["reps"], s["sets"], s["rest"])
-        self.preset.set(next((k for k, v in PRESETS.items() if v == current), CUSTOM))
+        current = (self._goal(), s["sets"], s["rest"])
+        self.preset.set(next((k for k, v in self._presets().items() if v == current), CUSTOM))
         self.free.configure(state="disabled" if video else "normal")
         if off:  # идэвхгүй болсон шалтгааныг хэлнэ
             self.goal_note.configure(text="Видео файл дээр бүх давталтыг зорилго, амралтгүйгээр тоолно." if video
@@ -353,6 +398,8 @@ class HomePage(ctk.CTkFrame):
             goal = "бичлэг дээрх бүх давталт"
         elif s["free_mode"]:
             goal = "чөлөөт горим"
+        elif self._hold():
+            goal = f"{s['sets']} сет × {s['hold']} секунд, амралт {s['rest']} с"
         else:
             goal = f"{s['sets']} сет × {s['reps']} давталт, амралт {s['rest']} с"
         src = {"camera": f"вэбкамер {s['camera_index']}",
@@ -361,17 +408,22 @@ class HomePage(ctk.CTkFrame):
         self.summary_lbl.configure(text=f"{EX_TITLES[s['exercise']]}  ·  {goal}  ·  {src}")
 
     def select(self, name):
+        changed = is_hold(name) != self._hold()
         self.app.settings["exercise"] = name
         for n, card in self.cards.items():
             card.set_selected(n == name)
+        if changed:   # планк <-> давталтат дасгал: зорилгын гулсуур, бэлэн зорилгууд өөр
+            self._sync_goal_slider()
+            self._refresh_labels()
         self._refresh_summary()
 
     def _on_preset(self, label):
         if label not in PRESETS:
             return  # «Өөрөө»: одоогийн утгуудыг хэвээр үлдээж, гулсуураар өөрчилнө
         s = self.app.settings
-        s["reps"], s["sets"], s["rest"] = PRESETS[label]
-        self.reps.set(s["reps"])
+        goal, s["sets"], s["rest"] = self._presets()[label]
+        s["hold" if self._hold() else "reps"] = goal
+        self.reps.set(goal)
         self.sets.set(str(s["sets"]))
         self.rest.set(s["rest"])
         self._refresh_labels()
@@ -381,7 +433,11 @@ class HomePage(ctk.CTkFrame):
         self._refresh_labels()
 
     def _on_reps(self, v):
-        self.app.settings["reps"] = int(round(v))
+        if self._hold():
+            step = HOLD_RANGE[2]
+            self.app.settings["hold"] = int(round(v / step) * step)
+        else:
+            self.app.settings["reps"] = int(round(v))
         self._refresh_labels()
 
     def _on_sets(self, v):
@@ -520,7 +576,7 @@ class WorkoutPage(ctk.CTkFrame):
         side.grid_columnconfigure((0, 1), weight=1)
         top_row = ctk.CTkFrame(side, fg_color="transparent")
         top_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        self.ex_switch = ctk.CTkSegmentedButton(top_row, values=["Суулт", "Суниалт"], command=self._on_exercise,
+        self.ex_switch = ctk.CTkSegmentedButton(top_row, values=list(EX_LABELS.values()), command=self._on_exercise,
                                                 font=font(14), **SEG)
         ThemeToggle(top_row, app).pack(side="right")
         self.ex_switch.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -586,19 +642,26 @@ class WorkoutPage(ctk.CTkFrame):
         self.pause_btn.grid(row=4, column=0, sticky="ew", padx=(0, 5), pady=(12, 5))
         self.skip_btn = ctk.CTkButton(side, text="Алгасах (Space)", command=self.skip, **b, **sec)
         self.skip_btn.grid(row=4, column=1, sticky="ew", padx=(5, 0), pady=(12, 5))
-        self.sound_btn = ctk.CTkButton(side, text="", command=self.toggle_sound, **b, **sec)
-        self.sound_btn.grid(row=5, column=0, sticky="ew", padx=(0, 5), pady=5)
-        self.mirror_btn = ctk.CTkButton(side, text="Толин дүрс (M)", command=self.toggle_mirror, **b, **sec)
-        self.mirror_btn.grid(row=5, column=1, sticky="ew", padx=(5, 0), pady=5)
         self.finish_btn = ctk.CTkButton(side, text="Дуусгаж дүн харах (E)", command=self.finish, **PRIMARY, **b)
-        self.finish_btn.grid(row=6, column=0, columnspan=2, sticky="ew", pady=5)
-        self.back_btn = ctk.CTkButton(side, text="← Эхлэл (Esc)", command=self.request_leave, **b, **sec)
-        self.back_btn.grid(row=7, column=0, sticky="ew", padx=(0, 5), pady=5)
-        self.full_btn = ctk.CTkButton(side, text="Бүтэн дэлгэц (F)", command=self.app.toggle_fullscreen,
-                                      **b, **sec)
-        self.full_btn.grid(row=7, column=1, sticky="ew", padx=(5, 0), pady=5)
+        self.finish_btn.grid(row=5, column=0, columnspan=2, sticky="ew", pady=5)
+        # 3.5: «Эхлэл» ба жижиг дүрстэй товчнууд нэг мөрөнд (өмнө нь 8 том товч 4 мөрөнд байсан). Тайлбар нь хулгана
+        # аваачихад гарна, товчлуурын үсэг (S, M, F) хэвээр.
+        row = ctk.CTkFrame(side, fg_color="transparent")
+        row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=5)
+        self.back_btn = ctk.CTkButton(row, text="← Эхлэл (Esc)", command=self.request_leave, **b, **sec)
+        self.back_btn.pack(side="left", fill="x", expand=True)
+        icon = dict(text="", width=44, height=38, corner_radius=10, **sec)
+        self.full_btn = ctk.CTkButton(row, image=line_icon(self, "expand"), command=self.app.toggle_fullscreen, **icon)
+        self.mirror_btn = ctk.CTkButton(row, image=line_icon(self, "mirror"), command=self.toggle_mirror, **icon)
+        self.sound_btn = ctk.CTkButton(row, image=line_icon(self, "sound"), command=self.toggle_sound, **icon)
+        for btn in (self.full_btn, self.mirror_btn, self.sound_btn):
+            btn.pack(side="right", padx=(8, 0))
+        HoverTip(self.sound_btn, self._sound_tip)
+        HoverTip(self.mirror_btn, lambda: "Толин дүрс (M)" + ("" if self.engine and self.engine.kind == "camera"
+                                                              else ": зөвхөн камерт"))
+        HoverTip(self.full_btn, lambda: "Цонх (F)" if self.app.fullscreen else "Бүтэн дэлгэц (F)")
         self.perf_lbl = ctk.CTkLabel(side, text="", font=font(12), text_color=MUTED)
-        self.perf_lbl.grid(row=8, column=0, columnspan=2, pady=(6, 0))
+        self.perf_lbl.grid(row=7, column=0, columnspan=2, pady=(6, 0))
         self._compact = None
         self.bind("<Configure>", self._on_page_resize)
         # Давталт хийсний дараа Esc дарахад дүнг харахгүй гарахаас сэргийлнэ
@@ -631,11 +694,12 @@ class WorkoutPage(ctk.CTkFrame):
         self.engine = WorkoutEngine(exercise=s["exercise"], source=source, model=s["model"], workout_cfg=cfg,
                                     mirror=s["mirror"] if kind == "camera" else False, sound=s["sound"],
                                     hud=False, realtime=kind != "camera", log_dir=self.app.log_dir,
-                                    level=s["level"], auto_detect=s["auto_detect"] and kind != "demo")
+                                    level=s["level"], auto_detect=s["auto_detect"] and kind != "demo",
+                                    hold_seconds=s["hold"])
         self.worker = EngineWorker(self.engine)
         self._seq, self._cache, self._done_at, self._last_ef = 0, {}, None, None
         self._pending_ex = None
-        self.ex_switch.set("Суулт" if s["exercise"] == "squat" else "Суниалт")
+        self.ex_switch.set(EX_LABELS[s["exercise"]])
         self.pause_btn.configure(text="Түр зогсоох (P)")
         self._update_sound_btn()
         self._reset_panel(s, kind)
@@ -651,23 +715,27 @@ class WorkoutPage(ctk.CTkFrame):
 
     def _reset_panel(self, s, kind):
         """Шинэ дасгал эхлэхэд самбарыг хоосон төлөвт оруулна (эхний кадр ирэхээс өмнө)."""
-        reps = 0 if s["free_mode"] or kind == "video" else s["reps"]
+        hold = is_hold(s["exercise"])
+        reps = 0 if s["free_mode"] or kind == "video" else (s["hold"] if hold else s["reps"])
         self.ex_lbl.configure(text=EX_TITLES[s["exercise"]])
         self.phase.configure(text="", fg_color="transparent")
-        self.rep_num.configure(text="0")
-        self.rep_of.configure(text=f"/ {reps}" if reps else "давталт")
+        self.rep_num.configure(text=clock(0) if hold else "0")
+        if hold:
+            self.rep_of.configure(text=f"/ {clock(reps)}" if reps else "барьсан")
+        else:
+            self.rep_of.configure(text=f"/ {reps}" if reps else "давталт")
         self.set_lbl.configure(text="")
         self.set_bar.set(0)
         self.dots.set([], reps)
         self.good_lbl.configure(text="")
         self.bad_lbl.configure(text="")
-        self.depth_lbl.configure(text="Гүн")
+        self.depth_lbl.configure(text="Биеийн шугам" if hold else "Гүн")
         self.depth_bar.set(0)
         self.tip_bar.configure(fg_color=INFO)
         self.tip_lbl.configure(text="")
         self.tip_detail.configure(text="")
         self.skip_btn.configure(state="disabled")
-        self.mirror_btn.configure(state="normal" if kind == "camera" else "disabled")
+        self._update_mirror_btn()
         self.time_lbl.configure(text="")
         self.perf_lbl.configure(text="")
         self._unflash()
@@ -698,8 +766,8 @@ class WorkoutPage(ctk.CTkFrame):
             return
         self._was_paused = self.engine.paused
         self.engine.set_paused(True)
-        n = self.total_reps()
-        self.confirm.open(f"Та {n} давталт хийсэн. Үр дүн хадгалагдана. Дүнгээ харах уу, эсвэл үргэлжлүүлэх үү?")
+        done = done_text(self.engine.workouts.values())
+        self.confirm.open(f"Та {done}. Үр дүн хадгалагдана. Дүнгээ харах уу, эсвэл үргэлжлүүлэх үү?")
 
     def confirm_continue(self):
         self.confirm.close()
@@ -742,24 +810,40 @@ class WorkoutPage(ctk.CTkFrame):
             self.app.settings["sound"] = self.engine.sound.enabled
             self._update_sound_btn()
 
+    def _sound_tip(self):
+        snd = self.engine.sound if self.engine else None
+        if snd is None or not snd.available:
+            return "Дуу тоглуулах төхөөрөмж олдсонгүй"
+        return "Дуу: асаалттай (S)" if snd.enabled else "Дуу: унтраалттай (S)"
+
     def _update_sound_btn(self):
         snd = self.engine.sound if self.engine else None
         if snd is None or not snd.available:
-            self.sound_btn.configure(text="Дуу байхгүй", state="disabled")
+            self.sound_btn.configure(image=line_icon(self, "mute", muted=True), state="disabled")
         else:
-            self.sound_btn.configure(text="Дуу: асаалттай (S)" if snd.enabled else "Дуу: унтраалттай (S)",
-                                     state="normal")
+            self.sound_btn.configure(image=line_icon(self, "sound" if snd.enabled else "mute"), state="normal")
+
+    def _update_mirror_btn(self):
+        """Толин дүрс асаалттай үед товч дарагдсан мэт (саарал дэвсгэр), камергүй үед бүдэг."""
+        camera = bool(self.engine and self.engine.kind == "camera")
+        on = camera and self.engine.mirror
+        self._set("mirror", self.mirror_btn, state="normal" if camera else "disabled",
+                  image=line_icon(self, "mirror", muted=not camera), fg_color=INSET if on else "transparent")
 
     def toggle_mirror(self):
         if self.engine and self.engine.kind == "camera":
             self.engine.toggle_mirror()
+            self._cache.pop("mirror", None)
+            # Хөдөлгүүр дараагийн кадрт солино: товчны төлөвийг шууд урвуулж харуулна
+            on = not self.engine.mirror
+            self.mirror_btn.configure(fg_color=INSET if on else "transparent")
 
     def set_exercise(self, name):
-        self.ex_switch.set("Суулт" if name == "squat" else "Суниалт")
+        self.ex_switch.set(EX_LABELS[name])
         self._on_exercise(self.ex_switch.get())
 
     def _on_exercise(self, label):
-        name = "squat" if label == "Суулт" else "pushup"
+        name = next(k for k, v in EX_LABELS.items() if v == label)
         self.app.settings["exercise"] = name
         if self.engine:
             self._pending_ex = name  # хөдөлгүүр дараагийн кадрт солино
@@ -771,7 +855,7 @@ class WorkoutPage(ctk.CTkFrame):
             if ex != self._pending_ex:
                 return
             self._pending_ex = None
-        want = "Суулт" if ex == "squat" else "Суниалт"
+        want = EX_LABELS[ex]
         if self.ex_switch.get() != want:
             self.ex_switch.set(want)
             self.app.settings["exercise"] = ex
@@ -824,9 +908,11 @@ class WorkoutPage(ctk.CTkFrame):
 
     def _reset_trace(self, ex):
         self._trace_ex, self._trace_reps = ex, 0
-        self.trace_title.configure(text=f"Хөдөлгөөн: {JOINT[ex]}ний өнцөг, сүүлийн 10 секунд"
-                                   if ex == "squat" else "Хөдөлгөөн: тохойн өнцөг, сүүлийн 10 секунд")
-        self.trace.reset(DEPTH[ex])
+        titles = {"squat": "Хөдөлгөөн: өвдөгний өнцөг, сүүлийн 10 секунд",
+                  "pushup": "Хөдөлгөөн: тохойн өнцөг, сүүлийн 10 секунд",
+                  "plank": "Биеийн шугам (мөр-хонго-шагай), сүүлийн 10 секунд"}
+        self.trace_title.configure(text=titles[ex])
+        self.trace.reset(DEPTH[ex], above=is_hold(ex))
 
     def _update_trace(self, ef):
         """Графикт кадр нэмнэ. Энэ кадрт шинэ давталт тоологдсон бол түүнийг буцаана."""
@@ -834,7 +920,7 @@ class WorkoutPage(ctk.CTkFrame):
             self._reset_trace(ef.exercise)
             self._trace_reps = ef.wv.total_reps
         rep, n = None, ef.wv.total_reps
-        if n > self._trace_reps:
+        if n > self._trace_reps and not is_hold(ef.exercise):   # планкт секунд бүрийг тэмдэглэхгүй
             reps = self.engine.workouts[ef.exercise].reps
             rep = reps[n - 1] if len(reps) >= n else None
         self._trace_reps = n
@@ -893,15 +979,22 @@ class WorkoutPage(ctk.CTkFrame):
         label, bg, fg = PHASES.get(wv.phase, ("", "transparent", TEXT))
         self._set("phase", self.phase, text=label, fg_color=bg, text_color=fg)
         free = wv.target <= 0
+        hold = is_hold(ex)
         n = wv.total_reps if free else len(wv.set_reps)
-        self._set("num", self.rep_num, text=str(n))
-        self._set("of", self.rep_of, text="давталт" if free else f"/ {wv.target}")
+        if hold:   # 3.5: планк, «давталт» бүр нь барьсан 1 секунд
+            self._set("num", self.rep_num, text=clock(n))
+            self._set("of", self.rep_of, text="барьсан" if free else f"/ {clock(wv.target)}")
+        else:
+            self._set("num", self.rep_num, text=str(n))
+            self._set("of", self.rep_of, text="давталт" if free else f"/ {wv.target}")
         self._set("set", self.set_lbl, text="Чөлөөт горим" if free else f"Сет {wv.set_index} / {wv.sets_total}")
         mins, secs = divmod(int(ef.t), 60)
         self._set("time", self.time_lbl, text=f"Хугацаа {mins}:{secs:02d}")
         new_rep = self._update_trace(ef)
         if new_rep is not None:
             self._flash(GOOD if new_rep.correct else BAD)
+        elif hold and ("bad" in wv.events or "good" in wv.events):
+            self._flash(BAD if "bad" in wv.events else GOOD)   # планк: хэлбэр алдагдах / засагдах агшинд
         prog = 0.0 if free else min(1.0, len(wv.set_reps) / max(wv.target, 1))
         if self._cache.get("prog") != prog:
             self._cache["prog"] = prog
@@ -909,14 +1002,29 @@ class WorkoutPage(ctk.CTkFrame):
         self.dots.set(wv.set_reps if not free else self.engine.workout.reps, wv.target)
         reps = self.engine.workout.reps if free else wv.set_reps
         good = sum(r.correct for r in reps)
-        self._set("good", self.good_lbl, text=f"●  Зөв: {good}", text_color=GOOD)
-        self._set("bad", self.bad_lbl, text=f"●  Алдаатай: {len(reps) - good}", text_color=BAD)
+        unit = " с" if hold else ""
+        self._set("good", self.good_lbl, text=f"●  Зөв: {good}{unit}", text_color=GOOD)
+        self._set("bad", self.bad_lbl, text=f"●  Алдаатай: {len(reps) - good}{unit}", text_color=BAD)
         last = reps[-1] if reps else None
-        self._set("score", self.score_lbl, text=f"Оноо: {last.score}" if last else "",
-                  text_color=score_color(last.score) if last else TEXT2)
+        if hold:
+            pct = round(100 * good / len(reps)) if reps else None
+            self._set("score", self.score_lbl, text=f"Зөв хэлбэр {pct}%" if reps else "",
+                      text_color=score_color(pct) if reps else TEXT2)
+        else:
+            self._set("score", self.score_lbl, text=f"Оноо: {last.score}" if last else "",
+                      text_color=score_color(last.score) if last else TEXT2)
 
         counter = self.engine.workout.analyzer.counter
-        if fb.main_angle is not None:
+        if hold:
+            # Биеийн шугам: 120°-аас 180° хүртэл дүүрнэ, зорилтоос (counter.top, түвшнээс хамаарна) дээш бол ногоон
+            if fb.main_angle is not None:
+                line = fb.main_angle
+                frac = max(0.0, min(1.0, (line - 120.0) / 60.0))
+                txt = f"Биеийн шугам: {line:.0f}°  (зорилт ≥ {counter.top:.0f}°, 180° = шулуун)"
+                reached = line >= counter.top
+            else:
+                frac, txt, reached = 0.0, "Биеийн шугам: планкийн байрлалд ороогүй", False
+        elif fb.main_angle is not None:
             # Давталтыг үнэлдэг (бага тэгшитгэсэн) өнцгөөр: «гүнд хүрлээ» гэх дохиотой зөрөхгүй
             angle = min(fb.main_angle, fb.metrics.get("depth_angle") or fb.main_angle)
             frac = (counter.top - angle) / max(counter.top - counter.depth, 1)
@@ -924,8 +1032,9 @@ class WorkoutPage(ctk.CTkFrame):
             txt = f"Гүн: {JOINT[ex]} {angle:.0f}°  (зорилт ≤ {counter.depth:.0f}°)"
         else:
             frac, txt = 0.0, "Гүн: хүн харагдахгүй байна"
+        if not hold:
+            reached = frac >= 1.0
         self._set("dlbl", self.depth_lbl, text=txt)
-        reached = frac >= 1.0
         self._set("dcol", self.depth_bar, progress_color=GOOD if reached else WARN)
         if abs(self._cache.get("dval", -1) - frac) > 0.01:
             self._cache["dval"] = frac
@@ -944,7 +1053,7 @@ class WorkoutPage(ctk.CTkFrame):
             self.checklist.hide()
         can_skip = wv.phase in ("setup", "countdown", "rest")
         self._set("skip", self.skip_btn, state="normal" if can_skip else "disabled")
-        self._set("mirror", self.mirror_btn, state="normal" if self.engine.kind == "camera" else "disabled")
+        self._update_mirror_btn()
         p = ef.perf
         self._set("perf", self.perf_lbl, text=f"{p.get('fps', 0):.0f} FPS · pose {p.get('pose_ms', 0):.0f} ms")
 
@@ -996,10 +1105,17 @@ class SummaryPage(ctk.CTkScrollableFrame):
         tiles.grid(row=row, column=0, sticky="ew")
         tiles.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="t")
         acc = s["accuracy"] * 100
-        items = [("Нийт давталт", str(s["reps"]), f"{len(s['sets'])} сет"),
-                 ("Зөв давталт", str(s["correct"]), f"алдаатай {s['reps'] - s['correct']}"),
-                 ("Нарийвчлал", f"{acc:.0f}%", "сайн байна" if acc >= 80 else "сайжруулах боломжтой"),
-                 ("Дундаж оноо", f"{s['avg_score']:.0f}", f"100-аас · {s['avg_duration']:.1f} с / давталт")]
+        hold = is_hold(w.name)
+        if hold:   # 3.5: планк, «давталт» = барьсан секунд
+            items = [("Барьсан хугацаа", clock(s["reps"]), f"{len(s['sets'])} сет"),
+                     ("Зөв хэлбэртэй", clock(s["correct"]), f"алдаатай {s['reps'] - s['correct']} с"),
+                     ("Зөв хэлбэр", f"{acc:.0f}%", "сайн байна" if acc >= 80 else "сайжруулах боломжтой"),
+                     ("Биеийн шугам", f"{s['avg_min_angle']:.0f}°", "дунджаар · 180° = шулуун")]
+        else:
+            items = [("Нийт давталт", str(s["reps"]), f"{len(s['sets'])} сет"),
+                     ("Зөв давталт", str(s["correct"]), f"алдаатай {s['reps'] - s['correct']}"),
+                     ("Нарийвчлал", f"{acc:.0f}%", "сайн байна" if acc >= 80 else "сайжруулах боломжтой"),
+                     ("Дундаж оноо", f"{s['avg_score']:.0f}", f"100-аас · {s['avg_duration']:.1f} с / давталт")]
         for i, (lab, val, sub) in enumerate(items):
             StatTile(tiles, lab, val, sub).grid(row=0, column=i, sticky="ew", padx=8, pady=4)
         row += 1
@@ -1009,6 +1125,16 @@ class SummaryPage(ctk.CTkScrollableFrame):
         card = Card(self)
         card.grid(row=row, column=0, sticky="ew", padx=8, pady=8)
         card.grid_columnconfigure(0, weight=1)
+        if hold:
+            section_title(card, "Сет бүрийн хугацаа").grid(row=0, column=0, sticky="w", padx=18, pady=(14, 0))
+            ctk.CTkLabel(card, text="Секунд бүр ногоон (зөв хэлбэртэй) эсвэл улаан (бэлхүүс унжсан, бөгс өргөгдсөн, "
+                         "өвдөг нугалсан). Зурвас дээр хулганаа аваачвал дэлгэрэнгүй.", font=font(12),
+                         text_color=MUTED, anchor="w").grid(row=1, column=0, sticky="w", padx=18)
+            chart = HoldChart(card)
+            chart.grid(row=2, column=0, sticky="ew", padx=12, pady=(4, 12))
+            chart.set_data(w.sets, issue_title)
+            self.charts.append(chart)
+            return self._issues(s, row + 1, hold)
         section_title(card, "Давталт бүрийн гүн").grid(row=0, column=0, sticky="w", padx=18, pady=(14, 0))
         joint_gen = {"squat": "өвдөгний", "pushup": "тохойны"}[w.name]
         caption = (f"Баганын өндөр = 180° − {joint_gen} хамгийн бага өнцөг: өндөр байх тусам гүн. "
@@ -1019,8 +1145,10 @@ class SummaryPage(ctk.CTkScrollableFrame):
         chart.grid(row=2, column=0, sticky="ew", padx=12, pady=(4, 12))
         chart.set_data(w.sets, DEPTH[w.name], issue_title, JOINT[w.name])
         self.charts.append(chart)
-        row += 1
+        return self._issues(s, row + 1, hold)
 
+    def _issues(self, s, row, hold=False):
+        """«Юуг сайжруулах вэ»: алдаа (улаан), сануулга (шар) бүр хэдэн удаа (планкт хэдэн секунд) гарсан."""
         card = Card(self)
         card.grid(row=row, column=0, sticky="ew", padx=8, pady=8)
         card.grid_columnconfigure(1, weight=1)
@@ -1032,7 +1160,8 @@ class SummaryPage(ctk.CTkScrollableFrame):
         # Алдаа (давталтыг буруу болгосон) улаанаар, сануулга (зөвхөн оноо бууруулсан) шараар
         items = [(k, n, BAD) for k, n in s["issues"]] + [(k, n, WARN_TEXT) for k, n in s["warnings"]]
         for i, (key, n, color) in enumerate(items, 1):
-            ctk.CTkLabel(card, text=f"{n}×", font=font(18, "bold"), text_color=color, width=50).grid(
+            ctk.CTkLabel(card, text=f"{n} с" if hold else f"{n}×", font=font(18, "bold"), text_color=color,
+                         width=50).grid(
                 row=2 * i - 1, column=0, rowspan=2, sticky="n", padx=(14, 4), pady=(4, 10))
             ctk.CTkLabel(card, text=issue_title(key), font=font(15, "bold"), text_color=TEXT, anchor="w").grid(
                 row=2 * i - 1, column=1, sticky="w", padx=(4, 18), pady=(4, 0))
@@ -1053,17 +1182,21 @@ class SummaryPage(ctk.CTkScrollableFrame):
                 row=0, column=0, columnspan=2, sticky="w", padx=18, pady=14)
             return card
         acc, pacc = round(s["accuracy"] * 100), round(prev.accuracy * 100)
+        hold = is_hold(exercise)
         diff = acc - pacc
         arrow, color = ("▲", GOOD) if diff > 0 else ("▼", BAD) if diff < 0 else ("=", MUTED)
         ctk.CTkLabel(card, text=arrow, font=font(22, "bold"), text_color=color, width=36).grid(
             row=0, column=0, rowspan=2, padx=(14, 4), pady=12)
         change = f"{diff:+d} пункт".replace("-", "−") if diff else "өөрчлөлтгүй"
-        ctk.CTkLabel(card, text=f"Нарийвчлал: өмнөх удаа {pacc}%, одоо {acc}% ({change})", font=font(15, "bold"),
+        what = "Зөв хэлбэр" if hold else "Нарийвчлал"
+        ctk.CTkLabel(card, text=f"{what}: өмнөх удаа {pacc}%, одоо {acc}% ({change})", font=font(15, "bold"),
                      text_color=TEXT, anchor="w").grid(row=0, column=1, sticky="w", pady=(12, 0))
         note = ("Ахиц гарч байна, үргэлжлүүлээрэй!" if diff > 0 else
                 "Доорх зөвлөмжийг анхаарвал дараагийн удаа сайжирна." if diff < 0 else "Тогтвортой байна.")
-        ctk.CTkLabel(card, text=f"Өмнөх {short.lower()} дасгал ({prev.when:%m/%d %H:%M}): {prev.reps} давталт, "
-                     f"{prev.correct} зөв. {note}", font=font(13), text_color=TEXT2, anchor="w").grid(
+        was = (f"{clock(prev.reps)} барьсан, {clock(prev.correct)} нь зөв хэлбэртэй" if hold
+               else f"{prev.reps} давталт, {prev.correct} зөв")
+        ctk.CTkLabel(card, text=f"Өмнөх {short.lower()} дасгал ({prev.when:%m/%d %H:%M}): {was}. {note}",
+                     font=font(13), text_color=TEXT2, anchor="w").grid(
             row=1, column=1, sticky="w", pady=(0, 12))
         if cmp["new_best"]:
             ctk.CTkLabel(card, text="★  Шинэ дээд амжилт", font=font(13, "bold"), text_color=GOOD_TEXT,
@@ -1090,7 +1223,7 @@ class HistoryPage(ctk.CTkScrollableFrame):
                                                                                             sticky="w")
         sec = SECONDARY
         self.filter = ctk.CTkSegmentedButton(top, values=list(HISTORY_FILTERS), command=lambda v: self.refresh(),
-                                             font=font(13), width=230, height=32, dynamic_resizing=False, **SEG)
+                                             font=font(13), width=300, height=32, dynamic_resizing=False, **SEG)
         self.filter.set("Бүгд")
         self.filter.grid(row=0, column=1, padx=(0, 12))
         ctk.CTkButton(top, text="Хавтас нээх", width=120, command=self._open_folder, **sec).grid(row=0, column=2)
@@ -1139,25 +1272,34 @@ class HistoryPage(ctk.CTkScrollableFrame):
         self.empty.grid_remove()
         for w in (self.tiles, self.chart_card, self.table):
             w.grid()
-        total = sum(r.reps for r in records)
-        recent = records[:10]
+        # 3.5: планкийн «давталт» нь секунд тул давталттай нэмэхгүй, тусад нь харуулна
+        counted = [r for r in records if not is_hold(r.exercise)]
+        held = [r for r in records if is_hold(r.exercise)]
+        recent = (counted or held)[:10]
         acc = sum(r.correct for r in recent) / max(sum(r.reps for r in recent), 1)
         self.t_sessions.set(str(len(records)), "дасгал хийсэн")
-        self.t_reps.set(str(total), f"зөв {sum(r.correct for r in records)}")
-        self.t_acc.set(f"{acc * 100:.0f}%", "сүүлийн 10 дасгалаар")
+        if counted:
+            plank = f" · планк {clock(sum(r.reps for r in held))}" if held else ""
+            self.t_reps.set(str(sum(r.reps for r in counted)), f"зөв {sum(r.correct for r in counted)}{plank}",
+                            label="Нийт давталт")
+        else:
+            self.t_reps.set(clock(sum(r.reps for r in held)), f"зөв хэлбэртэй {clock(sum(r.correct for r in held))}",
+                            label="Нийт барьсан хугацаа")
+        self.t_acc.set(f"{acc * 100:.0f}%", "сүүлийн 10 дасгалаар" + (" (планкаас бусад)" if counted and held else ""))
         self.t_last.set(records[0].when.strftime("%m/%d"), records[0].when.strftime("%H:%M · ")
                         + EX_TITLES.get(records[0].exercise, records[0].exercise))
         self.chart.set_data(records, lambda k: EX_TITLES.get(k, k))
 
-        cols = ["Огноо", "Дасгал", "Давталт", "Зөв", "Нарийвчлал", "Оноо", "Хамгийн их гарсан алдаа"]
+        cols = ["Огноо", "Дасгал", "Давталт / хугацаа", "Зөв", "Нарийвчлал", "Оноо", "Хамгийн их гарсан алдаа"]
         self.table.grid_columnconfigure(6, weight=1)
         for c, name in enumerate(cols):
             ctk.CTkLabel(self.table, text=name, font=font(13, "bold"), text_color=TEXT2, anchor="w").grid(
                 row=0, column=c, sticky="w", padx=14, pady=(12, 6))
         for i, r in enumerate(records[:50], 1):
             top_issue = issue_title(r.issues.most_common(1)[0][0]) if r.issues else "–"
-            vals = [r.when.strftime("%Y-%m-%d %H:%M"), EX_TITLES.get(r.exercise, r.exercise), str(r.reps),
-                    str(r.correct), f"{r.accuracy * 100:.0f}%",
+            amount = (lambda v: clock(v)) if is_hold(r.exercise) else str
+            vals = [r.when.strftime("%Y-%m-%d %H:%M"), EX_TITLES.get(r.exercise, r.exercise), amount(r.reps),
+                    amount(r.correct), f"{r.accuracy * 100:.0f}%",
                     f"{r.avg_score:.0f}" if r.avg_score is not None else "–", top_issue]
             striped = i % 2 == 0  # мөр алгасан дэвсгэр: урт хүснэгтийг нүдээр дагахад амар
             if striped:
@@ -1181,6 +1323,7 @@ HELP = [
         "Камераас 2–3 метр зайд зогсож, толгойноос хөл хүртэл бүтэн харагдах ёстой.",
         "Суулт: хажуугаараа зогсвол хамгийн нарийн (гүн, их бие, өсгий). Урдаас зогсвол өвдөг дотогш орохыг шалгана.",
         "Гар дээр суниалт: заавал хажуугаас. Камерыг шалнаас 30–60 см өндөрт тавина.",
+        "Планк: суниалттай адил хажуугаас, шалнаас 30–60 см өндөрт. Тохой эсвэл тэнийлгэсэн гар дээрээ тулж болно.",
         "Гэрэлтүүлэг сайн, ар тал энгийн байвал илүү тогтвортой ажиллана.",
     ]),
     ("Дасгал хэрхэн явагддаг вэ", [
@@ -1203,7 +1346,7 @@ HELP = [
     ]),
     ("Товчлуурууд (дасгалын үед)", [
         "Space: тоолол эсвэл амралтыг алгасах   ·   P: түр зогсоох / үргэлжлүүлэх",
-        "S: дуу асаах / унтраах   ·   M: толин дүрс   ·   1 / 2: суулт / суниалт",
+        "S: дуу асаах / унтраах   ·   M: толин дүрс   ·   1 / 2 / 3: суулт / суниалт / планк",
         "E: дасгалыг дуусгаж дүн харах   ·   Esc: гарах (давталт хийсэн бол дүнгээ харах эсэхийг асууна)",
         "F эсвэл F11: бүтэн дэлгэц (холоос харахад тохиромжтой; F эсвэл Esc дарж гарна)",
         "Эхлэх урсгалд Enter дарвал дараагийн алхам руу шилжинэ, Esc буцна.",
@@ -1214,6 +1357,9 @@ HELP = [
         "өсгий газраас салах (хажуугаас), давталтын хооронд бүрэн босоогүй. Сануулга: хөлийн байрлал (урдаас), "
         "хэт хурдан давталт.",
         "Гар дээр суниалт: гүн (тохой ≤ 90°), бэлхүүс унжих / бөгс өргөх (мөр-хонго-шагай < 160°), гараа бүрэн тэнийлгээгүй.",
+        "Планк (3.5): давталтын оронд барьсан секундийг тоолно. Секунд бүр бие шулуун (мөр-хонго-шагай ≥ 165°), өвдөг "
+        "тэнийсэн (≥ 150°) бол «зөв». Хэлбэр алдагдахад буух ая, засагдахад өсөх ая гарна. Байрлалаас гарвал "
+        "(шалан дээр хэвтэх, өвдөг дээрээ суух, босох) хугацаа зогсоно.",
         "Бэлтгэлийн түвшин: Анхан шат (уян шалгуур) = өвдөг 110°, тохой 100°; Дунд шат (стандарт) = 100°, 90°; "
         "Ахисан шат (нарийн) = 90°, 80°, нуруу 45°-аас бага хазайх, тайван хэмнэл. Бусад босгыг "
         "form_checker/config.py файлд өөрчилж болно.",
