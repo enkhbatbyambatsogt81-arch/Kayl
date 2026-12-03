@@ -11,6 +11,8 @@
 Мөн кадр бүрт гарах дуут дохионы үйл явдлуудыг (events) буцаана.
 2.0: сетийн дунд хүн удаан алга болбол түр зогсоож (setup руу буцаана), удаан хөдөлгөөнгүй байвал сануулна.
 3.0: шалгах жагсаалт ба зөвлөмжийг тогтворжуулсан (бодит камерын шуугианаас болж кадр бүрт анивчихгүй).
+3.5: хугацаа барих дасгал (планк): «давталт» бүр нь барьсан 1 секунд, зорилго нь секунд. Дуут дохио секунд бүрт биш,
+     хэлбэр алдагдах (буух ая) ба засагдах (өсөх ая) агшинд л гарна.
 """
 
 from __future__ import annotations
@@ -143,7 +145,7 @@ class Workout:
             framed = self._framed.update(hint is None and fb.main_angle is not None, t, off=settle)
             # Эхлэх байрлал (counter.state) нь өөрөө тогтворжсон тул шууд ашиглана: хөдөлж эхэлмэгц 1 секундын
             # хүлээлт дахин эхэлнэ. Зөвхөн кадрт багтах шалгалт шуугиантай.
-            ready = framed and self.analyzer.counter.state == "top"
+            ready = framed and self.analyzer.counter.ready
             checks = (present, framed, ready)
             if ready:
                 if self.ready_since is None:
@@ -201,9 +203,14 @@ class Workout:
                 # Зорилтот гүнд хүрлээ: дэлгэц рүү харж чадахгүй үед (push-up) дуугаар мэдэгдэнэ
                 self._depth_rep = counter.started_at
                 events.append("depth")
-            if fb.new_rep is not None:
+            # Энэ кадрт л дасгалын шат эхэлсэн бол дууссан давталт (планкт: секунд) 3-2-1-ийн үеийнх тул тооцохгүй
+            if fb.new_rep is not None and phase_before == ACTIVE:
+                prev = self.sets[-1][-1] if self.sets[-1] else None
                 self.sets[-1].append(fb.new_rep)
-                events.append("good" if fb.new_rep.correct else "bad")
+                if not self.analyzer.hold:
+                    events.append("good" if fb.new_rep.correct else "bad")
+                elif fb.new_rep.correct != (prev.correct if prev is not None else True):
+                    events.append("good" if fb.new_rep.correct else "bad")
                 if not self.free_mode and len(self.sets[-1]) >= self.cfg.target_reps:
                     if self.set_index >= self.cfg.sets:
                         self._enter(DONE, t)
@@ -265,6 +272,7 @@ class Workout:
         if phase == ACTIVE:
             # Тоолол эхлэхээс өмнө дууссан (бүртгэгдээгүй) давталтын "Зөв!" мессежийг харуулахгүй
             self.analyzer.result_until = -1.0
+            self.analyzer.on_start(t)   # планк: эхний секундийг «Эхэл!»-ээс тоолно
             self._last_activity = t
             self._away_since = None
         if phase == SETUP:
@@ -285,6 +293,7 @@ class Workout:
         correct = sum(r.correct for r in reps)
         return {
             "exercise": self.name,
+            "hold": self.analyzer.hold,   # True: reps = барьсан секунд, correct = зөв хэлбэртэй секунд
             "reps": n,
             "correct": correct,
             "accuracy": correct / n if n else 0.0,

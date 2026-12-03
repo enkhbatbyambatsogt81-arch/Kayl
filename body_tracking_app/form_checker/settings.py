@@ -12,6 +12,7 @@ SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 DEFAULTS = {
     "exercise": "squat",
     "reps": 10,
+    "hold": 30,              # 3.5: планк, нэг сетэд барих секунд
     "sets": 3,
     "rest": 60,
     "free_mode": False,
@@ -32,14 +33,14 @@ DEFAULTS = {
 
 # Сонголттой утгууд ба тоон хязгаар (гараар засварласан эсвэл гэмтсэн файлаас хамгаална)
 CHOICES = {
-    "exercise": ("squat", "pushup"),
+    "exercise": ("squat", "pushup", "plank"),
     "model": ("lite", "full"),          # GUI-д эдгээр хоёр л байна
     "source": ("camera", "video", "demo"),
     "appearance": ("light", "dark", "system"),
     "level": ("easy", "normal", "strict"),
 }
-RANGES = {"reps": (1, 50), "sets": (1, 10), "rest": (0, 600), "camera_index": (0, 9), "ui_scale": (0.7, 2.5),
-          "design": (1, 99)}
+RANGES = {"reps": (1, 50), "hold": (5, 600), "sets": (1, 10), "rest": (0, 600), "camera_index": (0, 9),
+          "ui_scale": (0.7, 2.5), "design": (1, 99)}
 
 
 def _valid(key, value):

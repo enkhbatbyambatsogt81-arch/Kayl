@@ -72,6 +72,11 @@ class RepCounter:
     def in_rep(self):
         return self.state in ("down", "bottom", "up")
 
+    @property
+    def ready(self):
+        """Эхлэх байрлалд байгаа эсэх (Workout-ийн бэлтгэлийн шат үүнийг хүлээнэ)."""
+        return self.state == "top"
+
     def _begin(self, a, t, d=None):
         self.state = "down"
         self.rep_min = a
@@ -143,6 +148,7 @@ class ExerciseAnalyzer:
     warning_keys: frozenset = frozenset()   # measure()-ийн буцаадаг алдаанаас аль нь зөвхөн сануулга вэ
     idle_message = "ready"
     level = "normal"         # шалгуурын түвшин (create_analyzer тохируулна)
+    hold = False             # 3.5: True = хугацаа барих дасгал (планк): «давталт» бүр нь барьсан 1 секунд
 
     # Онооны торгууль (2.0). LearnOpenCV-ийн AI Fitness Trainer шиг алдааг ноцтой (давталтыг буруу
     # болгоно) ба зөөлөн (зөвхөн сануулна) гэж ангилж, хоёуланг нь нэг 0-100 оноонд нэгтгэв.
@@ -154,8 +160,7 @@ class ExerciseAnalyzer:
     def __init__(self, cfg, common: CommonConfig | None = None):
         self.cfg = cfg
         self.common = common or CommonConfig()
-        self.counter = RepCounter(cfg.top_angle, cfg.start_angle, cfg.depth_angle,
-                                  cfg.attempt_angle, cfg.rebound_rise, cfg.rebound_drop)
+        self.counter = self._make_counter(cfg)
         self.angle_ema = self._make_filter()
         # Гүнийг үнэлэх өнцөг: 1.x-ийн медиан + EMA(0.5) (доод цэгийг тайрдаггүй, хазайлт ~0°)
         self.depth_filter = AngleFilter(self.common.smoothing_alpha, self.common.median_window)
@@ -173,6 +178,15 @@ class ExerciseAnalyzer:
         self.last_fb: Feedback | None = None
         self._prev_view = None
         self._t = None  # одоогийн кадрын хугацаа (1€ шүүлтүүрт хэрэгтэй)
+
+    @staticmethod
+    def _make_counter(cfg):
+        """Давталт тоолох төлөвийн машин. Планк (3.5) өөрийн HoldTimer-ыг буцаана."""
+        return RepCounter(cfg.top_angle, cfg.start_angle, cfg.depth_angle,
+                          cfg.attempt_angle, cfg.rebound_rise, cfg.rebound_drop)
+
+    def on_start(self, t):
+        """Workout дасгалын шат (3-2-1-ийн дараа) эхлэхэд дуудна. Планк секундээ энэ агшнаас тоолно."""
 
     # ---- Дэд класс хэрэгжүүлнэ ---------------------------------------------
     def measure(self, pose: Pose, side: dict, view: str, in_rep: bool):
@@ -331,7 +345,11 @@ class ExerciseAnalyzer:
                 fb.bad_joints.update(joints)
                 if self.counter.in_rep:
                     (self.rep_warnings if key in self.warning_keys else self.rep_issues).add(key)
+        return self._advance(fb, angle, depth_angle, live, t)
 
+    def _advance(self, fb, angle, depth_angle, live, t):
+        """Тоолуурыг нэг кадраар урагшлуулж, давталт дууссан бол бүртгээд мессежийг сонгоно.
+        Планк (3.5) үүнийг өөрийнхөөрөө (секунд тоолох) хэрэгжүүлнэ."""
         was_in_rep = self.counter.in_rep
         done = self.counter.update(angle, t, depth_angle)
         fb.state = self.counter.state

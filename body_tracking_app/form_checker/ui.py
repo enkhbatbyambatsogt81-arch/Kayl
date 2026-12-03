@@ -42,9 +42,17 @@ GREEN, RED, ORANGE, WHITE, GRAY = (80, 200, 80), (60, 60, 230), (0, 165, 255), (
 BLUE = (230, 160, 60)
 LEVEL_COLORS = {"ok": GREEN, "warn": ORANGE, "info": BLUE}
 
-MAIN_JOINT = {"squat": "knee", "pushup": "elbow"}
-# Гол үеийн хоёр хөрш (өнцгийн нум зурахад): squat - хонго, шагай; push-up - мөр, бугуй
-ARC_NEIGHBORS = {"squat": ("hip", "ankle"), "pushup": ("shoulder", "wrist")}
+MAIN_JOINT = {"squat": "knee", "pushup": "elbow", "plank": "hip"}
+# Гол үеийн хоёр хөрш (өнцгийн нум зурахад): squat - хонго, шагай; push-up - мөр, бугуй; планк - мөр, шагай
+ARC_NEIGHBORS = {"squat": ("hip", "ankle"), "pushup": ("shoulder", "wrist"), "plank": ("shoulder", "ankle")}
+# Нум ногоон болох төлөв: давталтат дасгалд доод цэг, планкт бие шулуун барьж байх үед
+ARC_GOOD_STATE = {"plank": "hold"}
+
+
+def clock(seconds):
+    """Секундийг м:сс хэлбэрээр (планкийн хугацаа)."""
+    seconds = int(seconds)
+    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 def _fontconfig_font():
@@ -171,7 +179,8 @@ class Renderer:
             x, y = pts[j]
             if fb.view == "side":
                 a, b = (side[k] for k in ARC_NEIGHBORS[fb.exercise])
-                self.draw_angle_arc(frame, pts[j], pts[a], pts[b], GREEN if fb.state == "bottom" else WHITE)
+                good = fb.state == ARC_GOOD_STATE.get(fb.exercise, "bottom")
+                self.draw_angle_arc(frame, pts[j], pts[a], pts[b], GREEN if good else WHITE)
             cv2.circle(frame, (int(x), int(y)), 10, WHITE, 2, cv2.LINE_AA)
             self.text(x + 16, y - 38, f"{fb.main_angle:.0f}°", WHITE, 26)
 
@@ -189,7 +198,7 @@ class Renderer:
 
     def draw_depth_bar(self, frame, fb, counter):
         """Баруун талд "хэр гүн суусан/буусан" -ыг харуулах багана (counter-ийн босгоор)."""
-        if fb.main_angle is None:
+        if fb.main_angle is None or counter.depth is None:   # планкт гүн байхгүй
             return
         h, w = frame.shape[:2]
         x0, x1, y0, y1 = w - 50, w - 25, int(h * 0.2), int(h * 0.75)
@@ -244,10 +253,17 @@ class Renderer:
         pw = int(430 * s)
         self._panel(frame, 0, 0, pw, int(212 * s))
         self.text(12 * s, 8 * s, t(fb.exercise, lang, EXERCISE_NAMES), WHITE, int(26 * s))
-        reps_txt = f"{len(wv.set_reps)}/{wv.target}" if wv.target > 0 else f"{wv.total_reps}"
-        self.text(12 * s, 42 * s, f"{'Давталт' if mn else 'Reps'}: {reps_txt}", WHITE, int(34 * s))
+        hold = fb.exercise == "plank"
+        if hold:   # 3.5: планк, «давталт» бүр нь барьсан 1 секунд
+            reps_txt = (f"{clock(len(wv.set_reps))}/{clock(wv.target)}" if wv.target > 0
+                        else clock(wv.total_reps))
+            self.text(12 * s, 42 * s, reps_txt, WHITE, int(34 * s))   # «Хугацаа:» бичвэл «Зөв»-тэй давхцана
+        else:
+            reps_txt = f"{len(wv.set_reps)}/{wv.target}" if wv.target > 0 else f"{wv.total_reps}"
+            self.text(12 * s, 42 * s, f"{'Давталт' if mn else 'Reps'}: {reps_txt}", WHITE, int(34 * s))
         correct = sum(r.correct for r in wv.set_reps) if wv.target > 0 else wv.total_correct
-        self.text(250 * s, 48 * s, f"{'Зөв' if mn else 'Correct'}: {correct}", GREEN, int(28 * s))
+        self.text(250 * s, 48 * s, f"{'Зөв' if mn else 'Correct'}: {correct}{' с' if hold else ''}", GREEN,
+                  int(28 * s))
         state = t(fb.state, lang, STATE_NAMES)
         angle = f" | {fb.main_angle:.0f}°" if fb.main_angle is not None else ""
         set_txt = f"{'Сет' if mn else 'Set'} {wv.set_index}/{wv.sets_total}  |  " if wv.target > 0 else ""
@@ -256,7 +272,7 @@ class Renderer:
         view = {"side": ("хажуугаас", "side"), "front": ("урдаас", "front")}.get(fb.view)
         if view:
             score = ""
-            if wv.set_reps or fb.last_rep is not None:
+            if (wv.set_reps or fb.last_rep is not None) and not hold:
                 last = fb.last_rep or wv.set_reps[-1]
                 score = f"   {'Сүүлийн оноо' if mn else 'Last score'}: {last.score}"
             self.text(12 * s, 150 * s, f"{'Харагдац' if mn else 'View'}: {view[0 if mn else 1]}{score}", GRAY,
@@ -269,8 +285,8 @@ class Renderer:
                   GRAY, int(18 * s))
 
         if show_help:
-            help_txt = ("1/2: дасгал  Space: алгасах  S: дуу  E: дуусгах  R: шинээр  Q: гарах" if mn
-                        else "1/2: exercise  Space: skip  S: sound  E: finish  R: restart  Q: quit")
+            help_txt = ("1/2/3: дасгал  Space: алгасах  S: дуу  E: дуусгах  R: шинээр  Q: гарах" if mn
+                        else "1/2/3: exercise  Space: skip  S: sound  E: finish  R: restart  Q: quit")
             size = int(18 * s)
             self._panel(frame, w - self.text_width(help_txt, size) - int(24 * s), 0, w, int(34 * s), alpha=0.45)
             self.text(w - self.text_width(help_txt, size) - 12 * s, 7 * s, help_txt, GRAY, size)
@@ -352,8 +368,13 @@ class Renderer:
         self.text(x, y, "Дасгалын дүн" if mn else "Workout summary", WHITE, int(36 * s))
         self.text(x, y + 48 * s, t(summary["exercise"], lang, EXERCISE_NAMES), GRAY, int(24 * s))
         acc = summary["accuracy"] * 100
-        line = (f"Нийт давталт: {summary['reps']}   Зөв: {summary['correct']} ({acc:.0f}%)" if mn
-                else f"Total reps: {summary['reps']}   Correct: {summary['correct']} ({acc:.0f}%)")
+        hold = summary.get("hold", False)
+        if hold:
+            line = (f"Барьсан: {clock(summary['reps'])}   Зөв хэлбэртэй: {clock(summary['correct'])} ({acc:.0f}%)"
+                    if mn else f"Held: {clock(summary['reps'])}   Good form: {clock(summary['correct'])} ({acc:.0f}%)")
+        else:
+            line = (f"Нийт давталт: {summary['reps']}   Зөв: {summary['correct']} ({acc:.0f}%)" if mn
+                    else f"Total reps: {summary['reps']}   Correct: {summary['correct']} ({acc:.0f}%)")
         self.text(x, y + 84 * s, line, GREEN if acc >= 80 else ORANGE, int(28 * s))
         yy = y + 128 * s
         for i, set_reps in enumerate(sets, 1):
@@ -365,13 +386,17 @@ class Renderer:
                f"{summary.get('avg_score', 0):.0f}" if mn
                else f"Average time: {summary['avg_duration']:.1f} s / rep   Average score: "
                f"{summary.get('avg_score', 0):.0f}")
+        if hold:
+            line_avg = summary.get("avg_min_angle", 0)
+            dur = (f"Биеийн шугам дунджаар {line_avg:.0f}° (180° = төгс шулуун)" if mn
+                   else f"Average body line {line_avg:.0f}° (180° = perfectly straight)")
         self.text(x, yy + 4 * s, dur, GRAY, int(22 * s))
         yy += 40 * s
         if summary["issues"]:
             self.text(x, yy, "Хамгийн их гарсан алдаа:" if mn else "Most common mistakes:", WHITE, int(22 * s))
             for key, n in summary["issues"][:n_issue]:
                 yy += 32 * s
-                times = f"{n} удаа" if mn else f"{n}x"
+                times = (f"{n} с" if hold else f"{n} удаа") if mn else (f"{n} s" if hold else f"{n}x")
                 self.text(x + 16 * s, yy, f"• {t(key, lang)}: {times}", ORANGE, int(21 * s))
         else:
             self.text(x, yy, "Алдаагүй! Маш сайн." if mn else "No mistakes. Excellent!", GREEN, int(22 * s))

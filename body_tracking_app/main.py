@@ -3,6 +3,7 @@
 Ажиллуулах:
     python main.py                      # вэбкамер, squat, 3 сет x 10 давталт
     python main.py --exercise pushup    # push-up
+    python main.py --exercise plank --hold 45   # планк: сет бүрт 45 секунд барих (3.5)
     python main.py --reps 15 --sets 2   # өөр зорилго
     python main.py --reps 0             # чөлөөт горим (зорилго, амралтгүй)
     python main.py --source video.mp4   # бичлэг файл дээр
@@ -12,7 +13,7 @@
     python main.py --auto               # дасгалыг биеийн байрлалаар автоматаар таних (2.0)
     python gui.py                       # цонхтой интерфейс (товчлуур, цэс, түүх)
 
-Товчлуур: 1 = squat, 2 = push-up, Space = тоолол/амралтыг алгасах, S = дуу асаах/унтраах,
+Товчлуур: 1 = squat, 2 = push-up, 3 = планк, Space = тоолол/амралтыг алгасах, S = дуу асаах/унтраах,
           E = дасгалыг дуусгаж дүн харах, R = шинээр эхлэх, M = толин дүрс, Q/Esc = гарах
 """
 
@@ -29,14 +30,15 @@ WINDOW = "Body Tracking - Form Checker"
 
 
 def parse_args():
-    ap = argparse.ArgumentParser(description="Squat / push-up хэлбэр шалгагч")
-    ap.add_argument("--exercise", choices=["squat", "pushup"], default="squat")
+    ap = argparse.ArgumentParser(description="Squat / push-up / планк хэлбэр шалгагч")
+    ap.add_argument("--exercise", choices=["squat", "pushup", "plank"], default="squat")
     ap.add_argument("--source", default="0",
                     help="камерын дугаар (0, 1, ...), видео файлын зам, эсвэл demo (камергүй үзүүлэн)")
     ap.add_argument("--model", choices=["lite", "full", "heavy"], default="lite",
                     help="lite = хурдан, full = илүү нарийн, heavy = хамгийн нарийн/удаан")
     ap.add_argument("--reps", type=int, default=None,
                     help="нэг сетийн давталтын тоо (камер: 10, видео: 0). 0 = чөлөөт горим")
+    ap.add_argument("--hold", type=int, default=30, help="планк: нэг сетэд барих секунд")
     ap.add_argument("--sets", type=int, default=3, help="сетийн тоо")
     ap.add_argument("--rest", type=float, default=60, help="сет хоорондын амралт, секунд")
     ap.add_argument("--level", choices=["easy", "normal", "strict"], default="normal",
@@ -61,7 +63,8 @@ def main():
         workout_cfg=WorkoutEngine.default_config(kind, args.reps, args.sets, args.rest),
         mirror=False if args.no_mirror else None, sound=not args.mute and not args.no_display,
         width=args.width, height=args.height, show_help=not args.no_display,
-        realtime=kind == "demo" and not args.no_display, level=args.level, auto_detect=args.auto)
+        realtime=kind == "demo" and not args.no_display, level=args.level, auto_detect=args.auto,
+        hold_seconds=args.hold)
     error = engine.open()
     if error:
         print(error)
@@ -76,7 +79,7 @@ def main():
         ef = engine.step()
         if ef is None:
             break
-        if "good" in ef.wv.events or "bad" in ef.wv.events:
+        if ("good" in ef.wv.events or "bad" in ef.wv.events) and not engine.workout.analyzer.hold:
             workout = engine.workout
             r = workout.sets[-1][-1]
             status = "ЗӨВ" if r.correct else "АЛДААТАЙ: " + ", ".join(r.issues)
@@ -96,8 +99,8 @@ def main():
         key = cv2.waitKey(1) & 0xFF
         if key in (ord("q"), 27):
             break
-        if key in (ord("1"), ord("2")):
-            engine.set_exercise("squat" if key == ord("1") else "pushup")
+        if key in (ord("1"), ord("2"), ord("3")):
+            engine.set_exercise({ord("1"): "squat", ord("2"): "pushup", ord("3"): "plank"}[key])
         elif key == ord(" "):
             engine.skip()
         elif key == ord("s"):

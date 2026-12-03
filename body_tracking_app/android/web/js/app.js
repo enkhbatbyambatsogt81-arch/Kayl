@@ -6,8 +6,8 @@ import * as audio from "./audio.js";
 import * as engine from "./engine.js";
 import { FIGURES, ICONS } from "./figures.js";
 import * as platform from "./platform.js";
-import { EXERCISES, LEVELS, QUERY, acceptTerms, applyLevel, clearHistory, loadHistory, saveSettings, settings,
-         termsAccepted, wipeAll } from "./store.js";
+import { EXERCISES, LEVELS, QUERY, acceptTerms, applyLevel, clearHistory, compareWithHistory, findRecord, loadHistory,
+         saveSettings, settings, termsAccepted, wipeAll } from "./store.js";
 import { HIGHLIGHTS, SECTIONS, TERMS_UPDATED, TERMS_VERSION } from "./terms.js";
 import { mountWorkout } from "./workout.js";
 
@@ -24,6 +24,7 @@ let confirmClear = false;
 let agreed = false;       // зөвшөөрлийн хуудасны чагт (хараахан «Үргэлжлүүлэх» дараагүй)
 let confirmWipe = false;
 let moves = 0;            // апп дотор хэдэн удаа хуудас сольсон: «Буцах» товч хаашаа буцахыг шийдэхэд
+let historyFilter = "all";   // Түүх хуудасны шүүлтүүр: all эсвэл дасгалын нэр (squat, pushup, ...)
 
 // Туршилтын горим (?selftest=1, ci_emulator_test.sh) зөвшөөрлийн хуудсыг алгасна: эмулятор товч дарж чадахгүй
 const SELFTEST = QUERY.get("selftest") === "1";
@@ -47,9 +48,11 @@ function syncBars() {
 }
 
 function route() {
-  const [name = "start", step = ""] = location.hash.replace(/^#\/?/, "").split("/");
-  const known = ["start", "workout", "summary", "settings", "history", "help", "terms"];
-  return { name: known.includes(name) ? name : "start", step: STEPS.includes(step) ? step : "welcome" };
+  const [name = "start", arg = ""] = location.hash.replace(/^#\/?/, "").split("/");
+  const known = ["start", "workout", "summary", "settings", "history", "help", "terms", "record"];
+  let decoded = arg;
+  try { decoded = decodeURIComponent(arg); } catch { /* буруу кодчилол: байгаагаар нь */ }
+  return { name: known.includes(name) ? name : "start", step: STEPS.includes(arg) ? arg : "welcome", arg: decoded };
 }
 
 function go(hash, replace = false) {
@@ -87,6 +90,7 @@ function startPage(step) {
           <h3>${lv.name}${key === "normal" ? '<span class="pill">Зөвлөмж</span>' : ""}</h3>
           <p class="who">${lv.who}</p>
           <div class="facts"><span>Сет × давталт <b>${lv.goal[1]} × ${lv.goal[0]}</b></span>
+            <span>Планк <b>${lv.goal[1]} × ${lv.hold} сек</b></span>
             <span>Амралт <b>${lv.goal[2]} сек</b></span><span>Шалгуур <b>${lv.rule}</b></span></div>
           <p class="angles">${lv.angles}</p>
         </button>`).join("")}</div>`;
@@ -124,16 +128,18 @@ function settingsPage() {
   return `<div class="topbar"><div><h2 class="title">Тохиргоо</h2></div><div class="grow"></div>${themeToggle()}</div>
     <div class="group"><span class="label">ДАСГАЛ</span><div class="rows">
       <div class="row col"><div class="name">Дасгал</div>
-        ${seg("exercise", s.exercise, Object.entries(EXERCISES).map(([k, e]) => [k, e.name]))}</div>
+        ${seg("exercise", s.exercise, Object.entries(EXERCISES).map(([k, e]) => [k, e.short]))}</div>
       <div class="row col"><div class="name">Түвшин<small>${LEVELS[s.level].angles}</small></div>
         ${seg("level", s.level, Object.entries(LEVELS).map(([k, l]) => [k, l.name]))}</div>
-      <div class="row"><div class="name">Дасгалыг автоматаар таних<small>Зогсож байвал суулт, планк байрлалд
-        орвол суниалт гэж өөрөө солино</small></div>${toggle("auto_detect", s.auto_detect)}</div>
+      <div class="row"><div class="name">Дасгалыг автоматаар таних<small>Зогсож байвал суулт, гар дээрээ тулбал
+        суниалт гэж өөрөө солино. Планкийг сонгосон үед солихгүй</small></div>${toggle("auto_detect", s.auto_detect)}</div>
     </div></div>
     <div class="group"><span class="label">ЗОРИЛГО</span><div class="rows">
       <div class="row"><div class="name">Чөлөөт горим<small>Зорилго, сет, амралтгүй: зөвхөн тоолж шалгана</small></div>
         ${toggle("free_mode", s.free_mode)}</div>
       <div class="row ${goalOff}"><div class="name">Нэг сетэд</div>${stepper("reps", s.reps, " давталт")}</div>
+      <div class="row ${goalOff}"><div class="name">Планк барих<small>Нэг сетэд, секундээр</small></div>
+        ${stepper("hold", s.hold, " сек")}</div>
       <div class="row ${goalOff}"><div class="name">Сетийн тоо</div>${stepper("sets", s.sets)}</div>
       <div class="row ${goalOff}"><div class="name">Сет хоорондын амралт</div>${stepper("rest", s.rest, " сек")}</div>
     </div></div>
@@ -156,64 +162,190 @@ function settingsPage() {
     <p class="version">Ухаалаг дасгалжуулагч · v${engine.state.info ? engine.state.info.version : "…"} · ${platform.NAME}</p>`;
 }
 
-function summaryCard(s) {
+// ---- Дүн ба түүх ---------------------------------------------------------------------------------------------------
+// Планк (3.5): «давталт» нь барьсан секунд, «зөв» нь зөв байрлалд барьсан секунд (mobile.py summary-д hold: true).
+const isHold = (it) => !!it.hold || it.exercise === "plank";
+const clock = (sec) => {
+  const s = Math.max(0, Math.round(sec || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const two = (n) => String(n).padStart(2, "0");
+const fmtDate = (iso) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+const exName = (key, fallback) => (EXERCISES[key] ? EXERCISES[key].name : fallback || key);
+
+/** Өмнөх ижил дасгалтай харьцуулсан мөр (компьютерын хувилбарын дүнгийн хуудастай ижил): ахиц харагдвал урам өгнө. */
+function compareRow(s, older) {
+  const { previous: prev, newBest } = compareWithHistory(older, s);
+  const short = exName(s.exercise, s.name).toLowerCase();
+  if (!prev) {
+    return `<div class="compare card"><span class="trend first">${ICONS.flag}</span><div class="what">
+      <b>Энэ таны анхны ${esc(short)} дасгал</b><small>Дараагийн удаа үр дүнгээ энд харьцуулж харна.</small></div></div>`;
+  }
+  const acc = Math.round(s.accuracy * 100), pacc = Math.round(prev.accuracy * 100), diff = acc - pacc;
+  const [arrow, cls] = diff > 0 ? ["▲", "up"] : diff < 0 ? ["▼", "down"] : ["=", "same"];
+  const change = diff ? `${diff > 0 ? "+" : "−"}${Math.abs(diff)} пункт` : "өөрчлөлтгүй";
+  const note = diff > 0 ? "Ахиц гарч байна, үргэлжлүүлээрэй!"
+    : diff < 0 ? "Доорх зөвлөмжийг анхаарвал дараагийн удаа сайжирна." : "Тогтвортой байна.";
+  const d = new Date(prev.when);
+  const was = isHold(prev) ? `${clock(prev.reps)} барьсан, ${clock(prev.correct)} нь зөв байрлалд`
+    : `${prev.reps} давталт, ${prev.correct} зөв`;
+  return `<div class="compare card"><span class="trend ${cls}">${arrow}</span><div class="what">
+      ${newBest ? '<span class="best">★ Шинэ дээд амжилт</span>' : ""}
+      <b>${isHold(s) ? "Зөв байрлал" : "Нарийвчлал"}: өмнөх удаа ${pacc}%, одоо ${acc}% (${change})</b>
+      <small>Өмнөх ${esc(short)} (${two(d.getMonth() + 1)}/${two(d.getDate())}): ${was}. ${note}</small></div></div>`;
+}
+
+/** Нэг дасгалын дүн. older: энэ дасгалаас өмнөх бичлэгүүд (харьцуулалтад). */
+function summaryCard(s, older) {
+  const hold = isHold(s);
   const all = s.correct === s.reps;
   const fixes = [...s.issues, ...s.warnings];
-  return `<div class="section">
-    <h3>${esc(s.name)} · ${LEVELS[s.level] ? LEVELS[s.level].name : ""}</h3>
-    <div class="stats">
-      <div class="stat inset"><b>${s.correct}/${s.reps}</b><span>зөв давталт</span></div>
-      <div class="stat inset"><b>${pct(s.accuracy)}</b><span>нарийвчлал</span></div>
-      <div class="stat inset"><b>${Math.round(s.avg_score)}</b><span>дундаж оноо</span></div>
-    </div>
-    <div class="banner ${all ? "good" : "warn"}">${all ? "Бүх давталт зөв. Сайн байна!"
-      : `${s.reps - s.correct} давталтад засах зүйл байна.`}</div>
-    <div class="card" style="margin-top:12px">
-      <span class="label">ДАВТАЛТ БҮРИЙН ОНОО</span>
+  const stats = hold
+    ? `<div class="stat inset"><b>${clock(s.reps)}</b><span>барьсан хугацаа</span></div>
+       <div class="stat inset"><b>${clock(s.correct)}</b><span>зөв байрлалд</span></div>
+       <div class="stat inset"><b>${pct(s.accuracy)}</b><span>зөв байрлал</span></div>`
+    : `<div class="stat inset"><b>${s.correct}/${s.reps}</b><span>зөв давталт</span></div>
+       <div class="stat inset"><b>${pct(s.accuracy)}</b><span>нарийвчлал</span></div>
+       <div class="stat inset"><b>${Math.round(s.avg_score)}</b><span>дундаж оноо</span></div>`;
+  const banner = hold
+    ? (all ? "Бүх хугацаанд биеэ шулуун барьсан. Сайн байна!"
+      : `${clock(s.reps - s.correct)} хугацаанд байрлал алдагдсан.`)
+    : (all ? "Бүх давталт зөв. Сайн байна!" : `${s.reps - s.correct} давталтад засах зүйл байна.`);
+  const detail = hold
+    ? `<span class="label">СЕТ БҮРИЙН ХУГАЦАА</span>
+      <div class="dots wide">${s.sets.map(([n, c]) =>
+        `<i class="${c >= 0.8 * n ? "" : "bad"}">${clock(n)}</i>`).join("")}</div>
+      <p class="sub" style="font-size:13px">${s.sets.map(([n, c], i) =>
+        `Сет ${i + 1}: ${clock(c)} / ${clock(n)} зөв`).join(" · ")}</p>`
+    : `<span class="label">ДАВТАЛТ БҮРИЙН ОНОО</span>
       <div class="dots">${s.rep_scores.map((score, i) =>
         `<i class="${s.rep_correct[i] ? "" : "bad"}">${score}</i>`).join("")}</div>
       <p class="sub" style="font-size:13px">${s.sets.length > 1 ? s.sets.map(([n, c], i) =>
-        `Сет ${i + 1}: ${c}/${n}`).join(" · ") + " · " : ""}Дундаж ${s.avg_duration.toFixed(1)} с / давталт</p>
-    </div>
+        `Сет ${i + 1}: ${c}/${n}`).join(" · ") + " · " : ""}Дундаж ${s.avg_duration.toFixed(1)} с / давталт</p>`;
+  return `<div class="section">
+    <h3>${esc(s.name)} · ${LEVELS[s.level] ? LEVELS[s.level].name : ""}</h3>
+    <div class="stats">${stats}</div>
+    ${compareRow(s, older)}
+    <div class="banner ${all ? "good" : "warn"}">${banner}</div>
+    <div class="card" style="margin-top:12px">${detail}</div>
     ${fixes.length ? `<div class="card" style="margin-top:12px"><span class="label">ЗАСАХ ЗҮЙЛС</span>
       <div style="margin-top:8px">${fixes.map((f) => `<div class="issue">
-        <h4>${esc(f.title)}<span>${f.count} удаа</span></h4>${f.tip ? `<p>${esc(f.tip)}</p>` : ""}</div>`).join("")}
+        <h4>${esc(f.title)}<span>${hold ? `${f.count} сек` : `${f.count} удаа`}</span></h4>
+        ${f.tip ? `<p>${esc(f.tip)}</p>` : ""}</div>`).join("")}
       </div></div>` : ""}
   </div>`;
 }
 
+/** record: түүхэнд хадгалсан бичлэг (эсвэл хадгалж чадаагүй бол null). Түүнээс өмнөх бичлэгүүдтэй харьцуулна. */
+function resultSections(items, record) {
+  const older = loadHistory().filter((r) => !record || r.when < record.when);
+  return items.map((s) => summaryCard(s, older)).join("");
+}
+
 function summaryPage() {
   return `<div class="topbar"><div><h2 class="title">Дасгалын дүн</h2></div><div class="grow"></div>${themeToggle()}</div>
-    ${lastResult.items.map(summaryCard).join("")}
+    ${resultSections(lastResult.items, lastResult.record)}
     <div class="footer">
       <button class="btn primary big" data-act="workout">Дахин хийх</button>
       <button class="btn big" data-act="home">Эхлэл рүү</button></div>`;
 }
 
+/** Түүхээс нээсэн өмнөх дасгалын бүрэн дүн (#/record/<огноо>). */
+function recordPage(record) {
+  return `<div class="topbar"><button class="btn ghost small" data-act="leaveRecord">${ICONS.back} Түүх</button>
+      <div class="grow"></div>${themeToggle()}</div>
+    <h2 class="title">Дасгалын дүн</h2>
+    <p class="sub">${fmtDate(record.when)} · ${clock(record.seconds)} үргэлжилсэн</p>
+    ${resultSections(record.items, record)}`;
+}
+
+const WEEKDAYS = ["Ня", "Да", "Мя", "Лх", "Пү", "Ба", "Бя"];   // getDay(): 0 = ням
+
+/** Сүүлийн 7 хоногийн багана: «Бүгд» бол өдөр бүрийн дасгалын хугацаа, дасгал сонгосон бол зөв / алдаатай. */
+function weekChart(filter, shown) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const start = new Date(today);
+    start.setDate(today.getDate() - i);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 1);
+    const inDay = shown.filter(({ r }) => {
+      const t = new Date(r.when).getTime();
+      return t >= start.getTime() && t < end.getTime();
+    });
+    let good = 0, bad = 0;
+    if (filter === "all") {
+      good = inDay.reduce((n, { r }) => n + (r.seconds || 0), 0);
+    } else {
+      for (const { items } of inDay) for (const it of items) { good += it.correct; bad += it.reps - it.correct; }
+    }
+    days.push({ good, bad, total: good + bad, wd: WEEKDAYS[start.getDay()], today: i === 0 });
+  }
+  const max = Math.max(1, ...days.map((d) => d.total));
+  const hold = filter !== "all" && EXERCISES[filter]?.hold;
+  const value = (d) => (!d.total ? "" : filter === "all"
+    ? (d.total < 60 ? `${Math.round(d.total)} с` : `${Math.round(d.total / 60)} мин`)
+    : hold ? clock(d.total) : String(d.total));
+  const caption = filter === "all" ? "Өдөр бүрийн дасгалын хугацаа"
+    : hold ? "Өдөр бүр барьсан хугацаа" : "Өдөр бүрийн давталт";
+  const legend = filter === "all" ? ""
+    : `<span class="legend"><i class="good"></i>${hold ? "зөв байрлал" : "зөв"}<i class="bad"></i>алдаатай</span>`;
+  return `<div class="card week">
+    <div class="week-head"><span class="label">СҮҮЛИЙН 7 ХОНОГ</span>${legend}</div>
+    <p class="caption">${caption}</p>
+    <div class="bars">${days.map((d) => `<div class="day ${d.today ? "today" : ""}">
+      <span class="val">${value(d)}</span>
+      <div class="col">${d.total ? `<i class="${filter === "all" ? "time" : "good"}" style="height:${(d.good / max) * 100}%"></i>
+        <i class="bad" style="height:${(d.bad / max) * 100}%"></i>` : '<i class="none"></i>'}</div>
+      <span class="wd">${d.wd}</span></div>`).join("")}</div>
+  </div>`;
+}
+
 function historyPage() {
   const records = loadHistory();
-  const week = records.filter((r) => Date.now() - new Date(r.when).getTime() < 7 * 86400e3);
-  const sum = (list, key) => list.reduce((n, r) => n + r.items.reduce((m, it) => m + it[key], 0), 0);
-  const reps = sum(week, "reps"), correct = sum(week, "correct");
-  const date = (iso) => {
-    const d = new Date(iso);
-    const two = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-  };
-  const rows = records.flatMap((r) => r.items.map((it) => `<div class="record">
-    <div class="what"><b>${esc(it.name)}</b>
-      <small>${date(r.when)} · ${it.correct}/${it.reps} зөв · оноо ${Math.round(it.avg_score)}</small></div>
-    <div class="acc">${pct(it.accuracy)}</div></div>`));
-  return `<div class="topbar"><div><h2 class="title">Түүх</h2></div><div class="grow"></div>${themeToggle()}</div>
-    <div class="stats">
-      <div class="stat inset"><b>${week.length}</b><span>дасгал (7 хоног)</span></div>
-      <div class="stat inset"><b>${reps}</b><span>давталт</span></div>
-      <div class="stat inset"><b>${reps ? pct(correct / reps) : "–"}</b><span>нарийвчлал</span></div>
-    </div>
-    ${rows.length ? `<div class="section"><h3>Өмнөх дасгалууд</h3><div class="rows">${rows.join("")}</div></div>
-      <div class="footer"><button class="btn" data-act="clear">${confirmClear ? "Дахин дарж баталгаажуулна уу"
-        : "Түүхийг арилгах"}</button></div>`
-      : '<p class="empty">Одоогоор дасгал алга.<br>Эхний дасгалаа хийгээд энд дүнгээ хараарай.</p>'}`;
+  const f = historyFilter;
+  const shown = records.map((r) => ({ r, items: f === "all" ? r.items : r.items.filter((it) => it.exercise === f) }))
+    .filter((x) => x.items.length);
+  const weekAgo = Date.now() - 7 * 86400e3;
+  const week = shown.filter(({ r }) => new Date(r.when).getTime() >= weekAgo);
+  const items = week.flatMap((x) => x.items);
+  const reps = items.reduce((n, it) => n + it.reps, 0), correct = items.reduce((n, it) => n + it.correct, 0);
+  let tiles;
+  if (f === "all") {
+    const secs = week.reduce((n, { r }) => n + (r.seconds || 0), 0);
+    const acc = items.length ? items.reduce((n, it) => n + it.accuracy, 0) / items.length : null;
+    tiles = [[week.length, "дасгал (7 хоног)"], [clock(secs), "нийт хугацаа"], [acc === null ? "–" : pct(acc), "нарийвчлал"]];
+  } else if (EXERCISES[f]?.hold) {
+    tiles = [[week.length, "дасгал (7 хоног)"], [clock(reps), "барьсан хугацаа"],
+             [reps ? pct(correct / reps) : "–", "зөв байрлал"]];
+  } else {
+    tiles = [[week.length, "дасгал (7 хоног)"], [reps, "давталт"], [reps ? pct(correct / reps) : "–", "нарийвчлал"]];
+  }
+  const detail = (it) => (isHold(it) ? `${clock(it.reps)} · зөв байрлалд ${clock(it.correct)}`
+    : `${it.correct}/${it.reps} зөв · оноо ${Math.round(it.avg_score)}`);
+  const rows = shown.flatMap(({ r, items: list }) => list.map((it) => `<button class="record" data-act="record"
+      data-when="${esc(r.when)}" aria-label="${esc(it.name)}: дүнг харах">
+    <div class="what"><b>${esc(it.name)}</b><small>${fmtDate(r.when)} · ${detail(it)}</small></div>
+    <div class="acc">${pct(it.accuracy)}</div><span class="chev">${ICONS.chevron}</span></button>`));
+  const filters = [["all", "Бүгд"], ...Object.entries(EXERCISES).map(([k, e]) => [k, e.short])];
+  const head = `<div class="topbar"><div><h2 class="title">Түүх</h2></div><div class="grow"></div>${themeToggle()}</div>`;
+  if (!records.length) {
+    return `${head}<p class="empty">Одоогоор дасгал алга.<br>Эхний дасгалаа хийгээд энд дүнгээ хараарай.</p>`;
+  }
+  return `${head}
+    <div class="seg filter">${filters.map(([k, label]) =>
+      `<button class="${k === f ? "on" : ""}" data-act="hfilter" data-value="${k}">${label}</button>`).join("")}</div>
+    <div class="stats">${tiles.map(([v, label]) => `<div class="stat inset"><b>${v}</b><span>${label}</span></div>`).join("")}</div>
+    ${weekChart(f, shown)}
+    ${rows.length ? `<div class="section"><h3>Өмнөх дасгалууд</h3><div class="rows">${rows.join("")}</div></div>`
+      : '<p class="empty">Энэ дасгалаар түүх алга.</p>'}
+    <div class="footer"><button class="btn" data-act="clear">${confirmClear ? "Дахин дарж баталгаажуулна уу"
+      : "Түүхийг арилгах"}</button></div>`;
 }
 
 const HELP = [
@@ -222,6 +354,7 @@ const HELP = [
     "Утаснаас 2–3 метр зайд зогсож, толгойноос хөл хүртэл бүтэн харагдана.",
     "Суулт: хажуугаараа зогсвол хамгийн нарийн (гүн, их бие, өсгий). Урдаасаа зогсвол өвдөг дотогш орохыг шалгана.",
     "Гар дээр суниалт: заавал хажуугаараа. Утсаа шалнаас 30–60 см өндөрт, хэвтээ байрлалаар тавибал биеэ бүтэн багтаахад амар.",
+    "Планк: суниалттай адил хажуугаараа, утсаа шалнаас 30–60 см өндөрт хэвтээ тавина. Тохой эсвэл тэнийлгэсэн гар дээрээ тулж болно.",
     "Гэрэлтэй, ар тал энгийн байвал илүү тогтвортой ажиллана.",
   ]],
   ["Дасгал хэрхэн явагддаг вэ", [
@@ -230,10 +363,12 @@ const HELP = [
     "Сет дуусахад амралтын цаг явна. «Алгасах» дарж дараагийн сетээ шууд эхлүүлж болно.",
     "Давталт бүр 0–100 оноо авна: алдаа бүр −20, бүрэн босоогүй −15, гүехэн −15…−45, сануулга (хэт хурдан, хөлийн байрлал) −10.",
     "Сетийн дундуур кадраас 5 секундээс удаан гарвал дасгал түр зогсоно; буцаж ирээд эхлэх байрлалдаа зогсоход үргэлжилнэ.",
+    "Планк: давталтын оронд барьсан секундийг тоолно. Бие шулуун (мөр-хонго-шагай ≥ 165°), өвдөг тэнийсэн секунд бүр «зөв». " +
+      "Хэлбэр алдагдахад буух ая, засагдахад өсөх ая гарна. Шалан дээр хэвтэх, өвдөг дээрээ суух эсвэл босоход хугацаа зогсоно.",
   ]],
   ["Товчлуурууд", [
     "✕ : дасгалаас гарах (давталт хийсэн бол дүнгээ харах эсэхийг асууна).",
-    "Суулт / Суниалт : дасгалаа солих. ⟳ : урд / ар камер солих. Чанга яригч : дуу асаах / унтраах.",
+    "Суулт / Суниалт / Планк : дасгалаа солих. ⟳ : урд / ар камер солих. Чанга яригч : дуу асаах / унтраах.",
     "Түр зогсоох, Алгасах (тоолол эсвэл амралтыг), Дуусгах (дүнгээ харах).",
   ]],
   ["Асуудал гарвал", [
@@ -312,7 +447,7 @@ function termsPage() {
 // ---- Зурах --------------------------------------------------------------------------------------------------------
 function renderTabs(name) {
   tabs.classList.toggle("hidden", name === "workout");
-  const active = name === "summary" ? "start" : name === "terms" ? "help" : name;
+  const active = { summary: "start", terms: "help", record: "history" }[name] || name;
   tabs.innerHTML = TABS.map(([key, label, icon]) =>
     `<button class="${key === active ? "on" : ""}" data-tab="${key}">${icon}<span>${label}</span></button>`).join("");
 }
@@ -323,6 +458,7 @@ function pageHtml(r) {
   if (r.name === "summary") return summaryPage();
   if (r.name === "history") return historyPage();
   if (r.name === "terms") return termsPage();
+  if (r.name === "record") return recordPage(findRecord(r.arg));
   return helpPage();
 }
 
@@ -349,6 +485,10 @@ function render(animate = true) {
   }
   if (r.name === "summary" && !lastResult) {
     go("#/start", true);
+    return;
+  }
+  if (r.name === "record" && !findRecord(r.arg)) {   // устгагдсан эсвэл буруу хаяг
+    go("#/history", true);
     return;
   }
   renderTabs(r.name);
@@ -389,7 +529,7 @@ function onWorkoutExit({ items, record, to }) {
 }
 
 // ---- Үйлдлүүд -----------------------------------------------------------------------------------------------------
-const LIMITS = { reps: [1, 50, 1], sets: [1, 10, 1], rest: [15, 180, 15] };
+const LIMITS = { reps: [1, 50, 1], hold: [10, 300, 5], sets: [1, 10, 1], rest: [15, 180, 15] };
 
 const actions = {
   theme() {
@@ -456,6 +596,15 @@ const actions = {
     render();
   },
   terms: () => go("#/terms"),
+  hfilter(el) {
+    historyFilter = el.dataset.value;
+    render(false);
+  },
+  record: (el) => go("#/record/" + encodeURIComponent(el.dataset.when)),
+  leaveRecord() {   // түүхээс орж ирсэн бол буцна, хаягаар шууд нээсэн бол Түүх рүү
+    if (moves > 0) history.back();
+    else go("#/history", true);
+  },
   leaveTerms() {   // апп дотроос орж ирсэн бол өмнөх хуудас руу, хаягаар шууд нээсэн бол Заавар руу
     if (moves > 0) history.back();
     else go("#/help", true);

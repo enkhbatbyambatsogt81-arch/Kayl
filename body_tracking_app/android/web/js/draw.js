@@ -6,7 +6,9 @@ const SIDES = {
   left: { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27 },
   right: { shoulder: 12, elbow: 14, wrist: 16, hip: 24, knee: 26, ankle: 28 },
 };
-const ARC = { squat: ["hip", "knee", "ankle"], pushup: ["shoulder", "elbow", "wrist"] };
+const ARC = { squat: ["hip", "knee", "ankle"], pushup: ["shoulder", "elbow", "wrist"], plank: ["shoulder", "hip", "ankle"] };
+// Нум ногоон болох төлөв: давталтат дасгалд доод цэг, планкт (3.5) бие шулуун барьж байх үед
+const ARC_GOOD = { plank: "hold" };
 
 /** Canvas-ийн пикселийн хэмжээг дэлгэцийн хэмжээнд тааруулна (хэт том болгохгүй: утсанд зурах ачаалал). */
 export function fitCanvas(canvas) {
@@ -41,18 +43,20 @@ export function placeRect(cw, ch, sw, sh, inset, focus) {
   return { x, y, w, h, scale, box: { x, y, w, h } };
 }
 
-export function drawVideo(ctx, video, rect, mirror) {
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  ctx.save();
-  if (mirror) {
-    ctx.translate(rect.x + rect.w, rect.y);
-    ctx.scale(-1, 1);
-  } else {
-    ctx.translate(rect.x, rect.y);
+/**
+ * 3.5: камерын дүрсийг canvas-д зурахгүй, <video> элементийг өөрийг нь rect-ийн байранд тавина (k: CSS пиксел -> canvas
+ * пиксел). Видео тоглуулагч дүрсийг илрүүлэлтээс үл хамааран 30 кадр/с, бүрэн нягтралаар харуулна. Байрлал өөрчлөгдсөн
+ * үед л style-д бичнэ. Буцаах утга: тавьсан байрлалын түлхүүр (дараагийн дуудлагад prev болгож өгнө).
+ */
+export function placeVideo(video, rect, k, mirror, prev) {
+  const px = (v) => `${Math.round((v / k) * 2) / 2}px`;
+  const box = [px(rect.x), px(rect.y), px(rect.w), px(rect.h), mirror ? "scaleX(-1)" : "none"];
+  const key = box.join(" ");
+  if (key !== prev) {
+    Object.assign(video.style, { left: box[0], top: box[1], width: box[2], height: box[3], transform: box[4],
+                                 visibility: "visible" });
   }
-  ctx.drawImage(video, 0, 0, rect.w, rect.h);
-  ctx.restore();
+  return key;
 }
 
 /** Демо: камерын оронд бараан дэвсгэр ба шалны шугам (дэлгэц дүүрэн). */
@@ -134,7 +138,7 @@ export function drawSkeleton(ctx, get, rect, mirror, view, skeleton, k = 1) {
       ctx.beginPath();
       ctx.arc(j[0], j[1], 30 * k, a1, a1 + sweep);
       ctx.lineWidth = 3.5 * k;
-      ctx.strokeStyle = view.state === "bottom" ? GREEN : WHITE;   // доод цэгт хүрэхэд нум ногоон
+      ctx.strokeStyle = view.state === (ARC_GOOD[view.exercise] || "bottom") ? GREEN : WHITE;   // зорилтод хүрэхэд ногоон
       ctx.stroke();
     }
     ctx.beginPath();

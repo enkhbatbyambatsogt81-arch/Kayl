@@ -1,8 +1,8 @@
 // Дасгалын дэлгэц: камер (эсвэл демо) -> биеийн цэг -> Python логик -> зураг, тоолуур, зөвлөмж, дуу.
 
 import * as audio from "./audio.js";
-import { drawDemoBackground, drawFrameBorder, drawReadyRing, drawSkeleton, drawVideo, fitCanvas,
-         placeRect } from "./draw.js";
+import { drawDemoBackground, drawFrameBorder, drawReadyRing, drawSkeleton, fitCanvas, placeRect,
+         placeVideo } from "./draw.js";
 import * as engine from "./engine.js";
 import { ICONS } from "./figures.js";
 import * as platform from "./platform.js";
@@ -14,7 +14,17 @@ const CHECKS = {
   squat: ["Камер таныг харж байна", "Бүтэн бие кадрт багтсан", "Шулуун зогссон", "1 секунд хөдөлгөөнгүй байх"],
   pushup: ["Камер таныг харж байна", "Хажуугаараа, бүтэн бие харагдаж байна", "Гараа тэнийлгэсэн (планк)",
            "1 секунд хөдөлгөөнгүй байх"],
+  plank: ["Камер таныг харж байна", "Хажуугаараа, планкийн байрлалд", "Бие толгойноос өсгий хүртэл шулуун",
+          "1 секунд хөдөлгөөнгүй байх"],
 };
+// 3.5: планкийн хугацааг м:сс хэлбэрээр
+const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+/** «12 давталт хийж, 0:45 планк барьсан» гэх мэт: хийсэн ажлыг нэгжтэй нь (mobile.summary()-ийн жагсаалтаас). */
+function doneText(items) {
+  const reps = items.filter((s) => !s.hold).reduce((n, s) => n + s.reps, 0);
+  const secs = items.filter((s) => s.hold).reduce((n, s) => n + s.reps, 0);
+  return [reps ? `${reps} давталт хийсэн` : "", secs ? `${mmss(secs)} планк барьсан` : ""].filter(Boolean).join(" ба ");
+}
 // Компьютерын мессежид товчлуурын нэр ордог тул утсанд өөрөөр хэлнэ
 const MESSAGE_OVERRIDES = { rest: "Амралт. «Алгасах» дарж дараагийн сетээ эхлүүлж болно" };
 
@@ -77,6 +87,7 @@ export function mountWorkout(root, { onExit }) {
   let alive = true, started = false, running = false, paused = false, exited = false;
   let t0 = 0, pausedAt = 0, pausedTotal = 0, doneTimer = null, wakeLock = null;
   let view = null, lastPoints = null, panelKey = "", flashTimer = null;
+  let videoKey = "";   // <video> элементийн одоогийн байрлал (draw.js placeVideo)
   let frames = 0, poseMsSum = 0, perfAt = 0;
   let gpuFrames = 0, gpuMs = 0;   // видео картаар эхний кадруудын хурд (хэт удаан бол процессор руу)
   const shown = {};   // дэлгэцэнд байгаа утгууд: өөрчлөгдсөн үед л DOM-д бичнэ
@@ -138,7 +149,7 @@ export function mountWorkout(root, { onExit }) {
     if (!demo && !(await startCamera())) return;
     engine.py.start({
       exercise: settings.exercise, level: settings.level, reps: settings.reps, sets: settings.sets,
-      rest: settings.rest, free_mode: settings.free_mode, auto_detect: settings.auto_detect, demo,
+      rest: settings.rest, free_mode: settings.free_mode, auto_detect: settings.auto_detect, demo, hold: settings.hold,
     });
     t0 = now();
     started = running = true;
@@ -264,7 +275,9 @@ export function mountWorkout(root, { onExit }) {
       drawDemoBackground(ctx, rect, view.pose.floor);
       get = (i) => view.pose.points[i];
     } else {
-      drawVideo(ctx, video, rect, mirror());
+      // Камерын дүрсийг <video> өөрөө харуулна (гацахгүй, тод): canvas дээр зөвхөн араг яс, хүрээ
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      videoKey = placeVideo(video, rect, k, mirror(), videoKey);
       if (lastPoints) get = (i) => [lastPoints[i * 4], lastPoints[i * 4 + 1], lastPoints[i * 4 + 3]];
     }
     if (get) drawSkeleton(ctx, get, rect, mirror(), view, engine.state.info.skeleton, k);
@@ -278,13 +291,25 @@ export function mountWorkout(root, { onExit }) {
   function hud() {
     const v = view;
     const done = v.set_reps.length;
-    set("num", v.target ? done : v.total_reps, (x) => { ref.num.textContent = x; });
-    set("target", v.target ? ` / ${v.target}` : "", (x) => { ref.target.textContent = x; });
+    const hold = !!v.hold;   // 3.5: планк, set_reps бүр нь барьсан 1 секунд
+    const amount = (n) => (hold ? mmss(n) : n);
+    set("num", amount(v.target ? done : v.total_reps), (x) => { ref.num.textContent = x; });
+    set("target", v.target ? ` / ${amount(v.target)}` : (hold ? " барьсан" : ""), (x) => { ref.target.textContent = x; });
     set("set", v.target ? `Сет ${v.set_index} / ${v.sets_total}` : "Чөлөөт горим", (x) => { ref.set.textContent = x; });
-    const dots = v.target && v.target <= 20
-      ? Array.from({ length: v.target }, (_, i) => (i < done ? (v.set_reps[i].correct ? "g" : "b") : "o")).join("")
-      : "";
+    const marks = v.set_reps.map((r) => (r.correct ? "g" : "b")).join("");
+    const dots = hold && v.target ? `bar:${v.target}:${marks}`
+      : v.target && v.target <= 20 ? marks.padEnd(v.target, "o") : "";
     set("dots", dots, (x) => {
+      if (x.startsWith("bar:")) {   // планк: секунд бүр нэг нүдтэй зурвас (ижил өнгөтэй хөршүүдийг нэгтгэнэ)
+        const runs = [];
+        for (const c of marks) {
+          if (runs.length && runs[runs.length - 1][0] === c) runs[runs.length - 1][1] += 1;
+          else runs.push([c, 1]);
+        }
+        ref.dots.innerHTML = `<div class="hold-bar">${runs.map(([c, n]) =>
+          `<i class="${c === "g" ? "good" : "bad"}" style="width:${(100 * n) / v.target}%"></i>`).join("")}</div>`;
+        return;
+      }
       ref.dots.innerHTML = [...x].map((c) => `<i class="${c === "g" ? "good" : c === "b" ? "bad" : ""}"></i>`).join("");
     });
     set("phase", v.phase, (x) => {
@@ -298,7 +323,9 @@ export function mountWorkout(root, { onExit }) {
         saveSettings();
       }
     });
-    const score = v.last_rep ? `Оноо: ${v.last_rep.score}` : "";
+    const good = v.set_reps.filter((r) => r.correct).length;
+    const score = hold ? (done ? `Зөв хэлбэр ${Math.round((100 * good) / done)}%` : "")
+      : v.last_rep ? `Оноо: ${v.last_rep.score}` : "";
     set("score", score, (x) => {
       ref.score.textContent = x;
       ref.score.classList.toggle("hide", !x);
@@ -308,25 +335,37 @@ export function mountWorkout(root, { onExit }) {
       ref.msg.className = "msg glass " + v.level;
     });
 
-    // Гүний заалт: дээд байрлалаас зорилтот гүн хүртэл хэдэн хувь буусан
-    if (v.phase === "active" && v.angle != null && v.depth_target != null && v.top_angle != null) {
+    // Гүний заалт: дээд байрлалаас зорилтот гүн хүртэл хэдэн хувь буусан. Планкт: биеийн шугам хэр шулуун
+    if (hold && v.phase === "active" && v.angle != null && v.top_angle != null) {
+      const frac = Math.max(0, Math.min(1, (v.angle - 120) / 60));
+      set("depthText", `Биеийн шугам ${Math.round(v.angle)}°  (зорилт ≥ ${Math.round(v.top_angle)}°)`,
+          (x) => { ref.depthText.textContent = x; });
+      set("depthFill", Math.round(frac * 100) + (v.angle >= v.top_angle ? "ok" : ""), (x) => {
+        ref.depthFill.style.width = parseInt(x, 10) + "%";
+        ref.depthFill.classList.toggle("ok", x.endsWith("ok"));
+      });
+      set("depthShow", true, () => ref.depth.classList.remove("hide"));
+    } else if (!hold && v.phase === "active" && v.angle != null && v.depth_target != null && v.top_angle != null) {
       const angle = Math.min(v.angle, v.depth_angle ?? v.angle);
       const frac = Math.max(0, Math.min(1, (v.top_angle - angle) / (v.top_angle - v.depth_target)));
       const joint = EXERCISES[v.exercise].joint;
       set("depthText", `Гүн: ${joint} ${Math.round(v.angle)}°  (зорилт ≤ ${Math.round(v.depth_target)}°)`,
           (x) => { ref.depthText.textContent = x; });
-      set("depthFill", Math.round(frac * 100), (x) => {
-        ref.depthFill.style.width = x + "%";
-        ref.depthFill.classList.toggle("ok", x >= 100);
+      set("depthFill", String(Math.round(frac * 100)) + (Math.round(frac * 100) >= 100 ? "ok" : ""), (x) => {
+        ref.depthFill.style.width = parseInt(x, 10) + "%";
+        ref.depthFill.classList.toggle("ok", x.endsWith("ok"));
       });
       set("depthShow", true, () => ref.depth.classList.remove("hide"));
     } else {
       set("depthShow", false, () => ref.depth.classList.add("hide"));
     }
 
-    if (v.new_rep && v.last_rep) {
+    // Давталт бүрт (планкт: хэлбэр алдагдах / засагдах агшинд л) тоолуурын самбар ногоон / улаанаар анивчина
+    const flash = hold ? (v.events.includes("bad") ? false : v.events.includes("good") ? true : null)
+      : v.new_rep && v.last_rep ? v.last_rep.correct : null;
+    if (flash !== null) {
       ref.count.classList.remove("flash-good", "flash-bad");
-      ref.count.classList.add(v.last_rep.correct ? "flash-good" : "flash-bad");
+      ref.count.classList.add(flash ? "flash-good" : "flash-bad");
       clearTimeout(flashTimer);
       flashTimer = setTimeout(() => ref.count.classList.remove("flash-good", "flash-bad"), 450);
     }
@@ -380,6 +419,8 @@ export function mountWorkout(root, { onExit }) {
       paused = false;
     }
     if (paused) {
+      // Камер амьд харагдсаар байх тул хуучин араг ясыг арилгана (демо бол зогссон кадр хэвээр)
+      if (!demo) ctx.clearRect(0, 0, canvas.width, canvas.height);
       panelKey = "paused";
       ref.center.innerHTML = panelHtml || `<div class="panel glass" style="text-align:center"><h3>Түр зогссон</h3>
         <div class="actions"><button class="btn primary" data-act="resume">Үргэлжлүүлэх</button></div></div>`;
@@ -389,8 +430,8 @@ export function mountWorkout(root, { onExit }) {
     pauseBtn.textContent = paused ? "Үргэлжлүүлэх" : "Түр зогсоох";
   }
 
-  function repsDone() {
-    return started ? engine.py.summary().reduce((n, s) => n + s.reps, 0) : 0;
+  function doneSoFar() {
+    return started ? doneText(engine.py.summary()) : "";
   }
 
   /** Дасгалыг дуусгана: дүнг түүхэнд хадгалаад дэлгэцээс гарна. */
@@ -407,13 +448,17 @@ export function mountWorkout(root, { onExit }) {
   }
 
   function leave() {
-    const n = repsDone();
+    const n = doneSoFar();
     if (!n) {
       finish("start");
       return;
     }
+    if (!running) {   // камер солих / дахин ачаалах / алдааны үед асуух самбар гаргах боломжгүй: дүнг шууд харуулна
+      finish("summary");
+      return;
+    }
     setPaused(true, `<div class="panel glass"><h3>Дасгалаас гарах уу?</h3>
-      <p>Та ${n} давталт хийсэн. Үр дүн хадгалагдана.</p>
+      <p>Та ${n}. Үр дүн хадгалагдана.</p>
       <div class="actions">
         <button class="btn primary" data-act="summary">Дүнгээ харах</button>
         <button class="btn" data-act="resume">Үргэлжлүүлэх</button>

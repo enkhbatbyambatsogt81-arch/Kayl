@@ -87,6 +87,27 @@ class PushupConfig:
 
 
 @dataclass
+class PlankConfig:
+    """3.5: планк (хугацаа барих дасгал). Давталтын оронд байрлал барьсан секундийг тоолно."""
+    # Бие шулуун байх: мөр-хонго-шагайн өнцөг үүнээс их байх ёстой (бага бол бэлхүүс унжсан / бөгс өргөгдсөн).
+    # Тохой дээрх планкт мөр шалнаас ~30 см л өндөр тул 165° ≈ хонго шулуун шугамаас ~9 см унжсан (суниалтын 160°-аас
+    # чанга: 160° болоход хонго бараг шалан дээр хүрдэг).
+    min_body_line: float = 165.0
+    # Өвдөг тэнийсэн байх: хонго-өвдөг-шагайн өнцөг үүнээс бага бол өвдгөө нугалсан (алдаа).
+    min_knee_angle: float = 150.0
+    # Планкийн байрлал: мөр-шагайн шугам хэвтээ тэнхлэгээс хэдэн градусаас бага хазайх ёстой.
+    max_body_tilt: float = 40.0
+    # Амарч байна (секунд тоолохгүй): хонго шалнаас (хөлийн хуруу-бугуйн шугам) их биеийн уртын энэ хувиас бага
+    # өндөрт (шалан дээр хэвтсэн) эсвэл өвдөг үүнээс их нугарсан (өвдөг дээрээ суусан).
+    min_hip_height: float = 0.18
+    kneel_angle: float = 110.0
+    # Бэлтгэлийн «эхлэх байрлал» (counter.top): биеийн шугам үүнээс их. Барих явцын алдааны босготой ижил.
+    @property
+    def top_angle(self):
+        return self.min_body_line
+
+
+@dataclass
 class WorkoutConfig:
     # Нэг сетэд хийх давталтын тоо. 0 = чөлөөт горим (зорилго, сет, амралтгүй).
     target_reps: int = 10
@@ -130,10 +151,18 @@ LEVEL_OVERRIDES = {
         "normal": {},
         "strict": dict(depth_angle=80.0, min_body_line=165.0, min_rep_seconds=1.0),
     },
+    "plank": {
+        "easy":   dict(min_body_line=158.0, min_knee_angle=140.0),
+        "normal": {},
+        "strict": dict(min_body_line=170.0, min_knee_angle=155.0),
+    },
 }
+
+# Хугацаа барих дасгалууд (давталтын оронд секунд тоолно)
+HOLD_EXERCISES = ("plank",)
 
 
 def exercise_config(name, level="normal"):
     from dataclasses import replace
-    base = SquatConfig() if name == "squat" else PushupConfig()
+    base = {"squat": SquatConfig, "pushup": PushupConfig, "plank": PlankConfig}[name]()
     return replace(base, **LEVEL_OVERRIDES[name].get(level, {}))

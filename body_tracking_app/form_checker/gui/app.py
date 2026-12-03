@@ -10,6 +10,7 @@ import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
 from .. import __version__
+from ..config import HOLD_EXERCISES
 from ..history import load_history
 from ..session import LOG_DIR
 from ..settings import load_settings, save_settings
@@ -20,7 +21,7 @@ from .start import APP_NAME, StartFlow
 from .theme import (ACCENT, ACCENT_SOFT, BG, BORDER, INSET, MUTED, ON_ACCENT, SIDEBAR, TEXT, TEXT2, apply_ctk_theme, font,
                     pick)
 from .transitions import PAGE_SHIFT, Transition, frame_of, place_fill
-from .widgets import stick_figure
+from .widgets import clock, line_icon, stick_figure
 
 NAV = [("start", "Эхлэх"), ("home", "Тохиргоо"), ("history", "Түүх"), ("help", "Заавар")]
 # Цонхны элементүүдийн хэмжээ. Linux-д дэлгэцийн томруулалтыг (HiDPI) CustomTkinter өөрөө мэддэггүй,
@@ -75,7 +76,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(self.sidebar, text="Ухаалаг\nдасгалжуулагч", font=font(20, "bold"), text_color=TEXT, anchor="w",
                      justify="left").grid(
             row=0, column=0, sticky="ew", padx=20, pady=(24, 0))
-        ctk.CTkLabel(self.sidebar, text=f"Суулт · Суниалт · v{__version__}", font=font(13), text_color=MUTED,
+        ctk.CTkLabel(self.sidebar, text=f"Суулт · Суниалт · Планк · v{__version__}", font=font(13), text_color=MUTED,
                      anchor="w").grid(row=1, column=0, sticky="ew", padx=20, pady=(0, 20))
         self.nav = {}
         self._nav_fonts = {False: font(15), True: font(15, "bold")}
@@ -250,12 +251,23 @@ class App(ctk.CTk):
         last = records[0]
         now = datetime.now()
         week = [r for r in records if (now - r.when).days < 7]
-        reps = sum(r.reps for r in week)
+        # 3.5: планкийн «давталт» нь секунд тул давталттай нэмэхгүй
+        counted = [r for r in week if r.exercise not in HOLD_EXERCISES]
+        held = [r for r in week if r.exercise in HOLD_EXERCISES]
+        reps = sum(r.reps for r in counted)
         name = EX_TITLES.get(last.exercise, last.exercise).split(" (")[0]
-        lines = [f"Сүүлд {last.when:%m/%d}: {name}", f"{last.correct}/{last.reps} зөв давталт", "", "Сүүлийн 7 хоногт:"]
+        did = (f"{clock(last.correct)}/{clock(last.reps)} зөв барьсан" if last.exercise in HOLD_EXERCISES
+               else f"{last.correct}/{last.reps} зөв давталт")
+        lines = [f"Сүүлд {last.when:%m/%d}: {name}", did, "", "Сүүлийн 7 хоногт:"]
         if week:
-            acc = sum(r.correct for r in week) / max(reps, 1)
-            lines += [f"{len(week)} дасгал · {reps} давталт", f"Нарийвчлал {acc * 100:.0f}%"]
+            lines.append(f"{len(week)} дасгал" + (f" · {reps} давталт" if counted else ""))
+            if counted:
+                acc = sum(r.correct for r in counted) / max(reps, 1)
+                lines.append(f"Нарийвчлал {acc * 100:.0f}%")
+            if held:
+                secs = sum(r.reps for r in held)
+                hacc = sum(r.correct for r in held) / max(secs, 1)
+                lines.append(f"Планк {clock(secs)} · зөв {hacc * 100:.0f}%")
         else:
             lines.append("дасгал хийгээгүй")
         self.progress_lbl.configure(text="\n".join(lines))
@@ -272,7 +284,7 @@ class App(ctk.CTk):
     def toggle_fullscreen(self, value=None):
         self.fullscreen = (not self.fullscreen) if value is None else bool(value)
         self.attributes("-fullscreen", self.fullscreen)
-        self.pages["workout"].full_btn.configure(text="Цонх (F)" if self.fullscreen else "Бүтэн дэлгэц (F)")
+        self.pages["workout"].full_btn.configure(image=line_icon(self, "collapse" if self.fullscreen else "expand"))
 
     def start_workout(self, source=None):
         """source өгвөл (жишээ нь камер нээгдээгүй үед «демо») тохиргоог өөрчлөхгүйгээр тэр эх үүсвэрээр эхэлнэ."""
@@ -331,7 +343,8 @@ class App(ctk.CTk):
         if self.current == "workout":
             actions = {"space": page.skip, "p": page.toggle_pause, "s": page.toggle_sound, "e": page.finish,
                        "m": page.toggle_mirror, "escape": page.request_leave,
-                       "1": lambda: page.set_exercise("squat"), "2": lambda: page.set_exercise("pushup")}
+                       "1": lambda: page.set_exercise("squat"), "2": lambda: page.set_exercise("pushup"),
+                       "3": lambda: page.set_exercise("plank")}
             if k in actions:
                 actions[k]()
                 return "break"

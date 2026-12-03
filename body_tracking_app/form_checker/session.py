@@ -56,6 +56,16 @@ def print_summary(workouts, perf: PerfMeter, lang="mn"):
         if not s["reps"]:
             continue
         acc = s["accuracy"] * 100
+        if s["hold"]:   # 3.5: планк, «давталт» бүр нь барьсан 1 секунд
+            print(f"{t(w.name, lang, EXERCISE_NAMES)}: {s['reps']} с барьсан, зөв хэлбэртэй {s['correct']} с "
+                  f"({acc:.0f}%)" if mn else f"{w.name}: held {s['reps']} s, {s['correct']} s with good form "
+                  f"({acc:.0f}%)")
+            for i, (n, c) in enumerate(s["sets"], 1):
+                if len(s["sets"]) > 1:
+                    print(f"   Сет {i}: {n} с, зөв {c} с" if mn else f"   Set {i}: {n} s, {c} s good")
+            for key, n in s["issues"]:
+                print(f"   - {t(key, lang)}: {n} с")
+            continue
         print(f"{t(w.name, lang, EXERCISE_NAMES)}: {s['reps']} давталт, зөв {s['correct']} ({acc:.0f}%), "
               f"дундаж оноо {s['avg_score']:.0f}, дундаж {s['avg_duration']:.1f} с/давталт"
               if mn else f"{w.name}: {s['reps']} reps, {s['correct']} correct ({acc:.0f}%), "

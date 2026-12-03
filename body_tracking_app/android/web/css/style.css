@@ -188,12 +188,51 @@ h1, h2, h3, p { margin: 0; }
 .issue p { color: var(--text2); font-size: 13.5px; margin-top: 3px; }
 .section { margin-top: 16px; }
 .section > h3 { font-size: 16px; font-weight: 800; margin-bottom: 8px; }
-.record { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--border); }
+.record { display: flex; gap: 10px; align-items: center; padding: 12px 10px 12px 14px; border-top: 1px solid var(--border);
+          width: 100%; text-align: left; }
 .record:first-child { border-top: 0; }
+.record:active { background: var(--inset); }
 .record .what { flex: 1; min-width: 0; }
 .record .what b { display: block; }
 .record .what small { color: var(--text2); }
 .record .acc { font-weight: 800; font-size: 18px; }
+.record .chev { color: var(--muted); display: flex; }
+.record .chev svg { width: 18px; height: 18px; }
+.dots.wide i { width: auto; min-width: 44px; padding: 0 8px; border-radius: 15px; font-size: 12px; }
+
+/* 3.5: дүнд өмнөх дасгалтай харьцуулалт */
+.compare { display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 12px 14px; }
+.compare .trend { width: 34px; height: 34px; border-radius: 50%; flex: none; display: flex; align-items: center;
+                  justify-content: center; font-size: 15px; font-weight: 800; background: var(--inset);
+                  color: var(--text2); }
+.compare .trend.up { background: var(--good-soft); color: var(--good-text); }
+.compare .trend.down { background: var(--warn-soft); color: var(--warn-text); }
+.compare .trend svg { width: 18px; height: 18px; }
+.compare .what { flex: 1; min-width: 0; }
+.compare .what b { display: block; font-size: 14.5px; line-height: 1.3; }
+.compare .what small { display: block; color: var(--text2); font-size: 13px; line-height: 1.35; margin-top: 2px; }
+.compare .best { display: inline-block; border-radius: 10px; padding: 3px 8px; margin-bottom: 4px; font-size: 12px;
+                 font-weight: 800; background: var(--good-soft); color: var(--good-text); }
+
+/* 3.5: түүхийн шүүлтүүр ба 7 хоногийн багана */
+.seg.filter { margin-top: 2px; }
+.week { margin-top: 12px; padding: 12px 14px 10px; }
+.week-head { display: flex; align-items: center; gap: 8px; }
+.week .legend { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text2); }
+.week .legend i { width: 9px; height: 9px; border-radius: 50%; background: var(--good); margin-left: 6px; }
+.week .legend i.bad { background: var(--bad); }
+.week .caption { color: var(--text2); font-size: 13px; margin-top: 2px; }
+.bars { display: flex; gap: 6px; align-items: stretch; height: 132px; margin-top: 10px; }
+.bars .day { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.bars .val { font-size: 11px; font-weight: 700; color: var(--text2); white-space: nowrap; height: 14px; }
+.bars .col { flex: 1; width: 100%; max-width: 30px; display: flex; flex-direction: column-reverse; overflow: hidden;
+             border-radius: 7px; background: var(--inset); }
+.bars .col i { display: block; width: 100%; flex: none; }
+.bars .col i.good { background: var(--good); }
+.bars .col i.bad { background: var(--bad); }
+.bars .col i.time { background: var(--accent); }
+.bars .wd { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.bars .day.today .wd { color: var(--text); font-weight: 800; }
 .empty { color: var(--text2); text-align: center; padding: 40px 10px; }
 .help p { color: var(--text2); font-size: 14.5px; margin-top: 6px; }
 .help li { color: var(--text2); font-size: 14.5px; margin: 4px 0; }
@@ -226,8 +265,11 @@ h1, h2, h3, p { margin: 0; }
 
 /* ---- Дасгалын дэлгэц: камер бүтэн дэлгэцээр, дээр нь мэдээлэл ---- */
 .workout { position: absolute; inset: 0; background: #000; color: #fff; overflow: hidden; }
+/* 3.5: камерыг утасны видео тоглуулагч өөрөө (30 кадр/с, бүрэн нягтралаар) харуулна. Биеийн цэг илрүүлэлт удаан
+   байсан ч дүрс гацахгүй. canvas нь тунгалаг, зөвхөн араг яс ба хүрээг дээр нь зурна. Байрлалыг workout.js тавина. */
+.workout video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill;
+                 visibility: hidden; pointer-events: none; transform-origin: center; }
 .workout canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.workout video { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
 .glass { background: rgba(17, 17, 17, .62); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
          border: 1px solid rgba(255, 255, 255, .12); }
 .w-top { position: absolute; top: calc(8px + var(--safe-top)); left: 10px; right: 10px; display: flex;
@@ -250,6 +292,10 @@ h1, h2, h3, p { margin: 0; }
 .w-count .rep-dots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .55); }
 .w-count .rep-dots i.good { background: var(--good); border-color: var(--good); }
 .w-count .rep-dots i.bad { background: var(--bad); border-color: var(--bad); }
+/* 3.5: планкийн секунд бүрийн зурвас (ижил өнгөтэй хөршүүд нэг хэсэг) */
+.w-count .rep-dots .hold-bar { display: flex; width: 150px; height: 8px; border-radius: 4px; overflow: hidden;
+                               background: rgba(255, 255, 255, .28); }
+.w-count .rep-dots .hold-bar i { height: 100%; border: 0; border-radius: 0; flex: none; }
 .w-count.flash-good { box-shadow: 0 0 0 3px var(--good); }
 .w-count.flash-bad { box-shadow: 0 0 0 3px var(--bad); }
 
